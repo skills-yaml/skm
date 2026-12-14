@@ -2,11 +2,11 @@
 
 ## Status
 
-State: development
+State: test
 
 Primary feature: `configuration`
 
-Status rationale: S1–S4 and the bootstrap, cleanup-root and reset repairs are independently reviewed and integrated in local peer revision `ec7f2b8`, including the reviewed cold-cache removal correction and hermetic bundle test fixtures. Final combined-candidate review and acceptance remain pending. No merge into the remote `development` target has occurred; the applied shared 0.10.0 reservation is reused.
+Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02. Live `main` points to the same revision. Push CI runs `46915527068` and `46916734202` passed. Final exact-candidate review and acceptance reconciliation remain open. The shared 0.10.0 reservation is applied. Production publication is tracked separately.
 
 ## Problem and Evidence
 
@@ -353,8 +353,7 @@ PR #93's hosted Validate run `45865609720` on `c3f090f7345360ed7c2067d6166bbd7cd
 sets a local registry and isolates Git subprocess configuration. Its focused
 bundle suite and a full test with a fresh home, disabled system Git config and
 disabled SSH passed. Native `task check` and `task test` passed on local
-integration `ec7f2b8`. A new CI run on the updated PR head remains pending; the
-earlier failure is not evidence for the new combined revision.
+integration `ec7f2b8`. Both push CI runs on the merged revision passed after this earlier PR failure.
 
 Whole-spec review exposed two earlier concrete failures. A cleanup regression reproduced
 a false different-or-missing-origin error when a home ancestor was symlinked;
@@ -373,7 +372,7 @@ settings and project bytes remain unchanged in that case.
 
 Native Windows execution for platform-specific symlink and home behavior has not
 been performed. The peer integration gates exercised the local environment;
-platform qualification and actual `development` CI remain required. Published
+`development` push CI subsequently passed at `3a2e359`. Production release qualification remains separate. Published
 bundle release history in a separate default registry is not updated by this
 repository; exact bundle pins require publisher-provided history.
 
@@ -425,7 +424,7 @@ Reservation status is `applied`, owner `global-user-installation`, timing
 `development-start`. The seed already contains the 0.10.0 Cargo source and lockfile.
 On 2026-11-26 the shared peer board confirmed baseline 0.9.1 and target 0.10.0;
 remote tag lookup found no 0.10.0 tag. Reuse this release without another bump.
-Remote `development` integration, final combined acceptance, main merge, and publication remain pending. PR #93’s earlier hosted failure does not validate this combined head; an updated PR head and its CI remain pending.
+The final merge and passing push CI are recorded in Status. Final combined acceptance and production publication remain open.
 
 ## Memory Impact
 
