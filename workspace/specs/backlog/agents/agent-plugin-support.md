@@ -15,36 +15,44 @@ branch until 0.10.0 is released and `skm-agent-plugins` is registered.
 
 ## Problem and Evidence
 
-SKM installs skills only as links into per-agent skill directories
-(`src/linker.rs`, `agent_skill_paths`, 23 agents). It has no concept of an
-agent plugin. Every Tier 1 agent now ships a native plugin or extension
-system with its own install state, update path and namespacing. These were
-checked against installed CLIs on 2026-12-14:
+SKM installs skills only as links into per-agent skill directories. It
+supports 16 agents (`SUPPORTED_AGENTS` and `agent_skill_paths` in
+`src/linker.rs`) and has no concept of an agent plugin. Six of those agents
+now ship a native plugin or extension system, with its own install state,
+update path and scope rules. These were observed on 2026-12-14 with the
+installed CLIs:
 
-| Agent (SKM id) | Native install command | Install state |
-| --- | --- | --- |
-| `claude` | `claude plugin install <p>@<mp> --scope user\|project\|local` | `~/.claude/plugins/installed_plugins.json` |
-| `codex` | `codex plugin marketplace add`, then `codex plugin add <p>@<mp>` | `~/.codex/plugins/cache` |
-| `gemini-cli` | `gemini extensions install <git-url>` or `link <path>` | Gemini extension directory |
-| `antigravity` | `agy plugin install <dir\|p@mp>`, `agy plugin list --json` | `~/.gemini/config/plugins` per vendor docs |
-| `copilot` | `copilot plugin marketplace add`, then `copilot plugin install <p>@<mp>` | Copilot user config |
-| `cursor` | `agent plugin marketplace add <git-url>`; local folders only per run via `--plugin-dir` | Cursor account |
+| Agent (SKM id) | Binary | Install command | Native project scope | Pinning |
+| --- | --- | --- | --- | --- |
+| `claude` | `claude` | `claude plugin install <p>@<mp> --scope …` | Yes (`user\|project\|local`) | Marketplace entry pins ref/SHA |
+| `codex` | `codex` | `codex plugin marketplace add`, then `codex plugin add <p>@<mp>` | Not observed | Marketplace entry; `marketplace add` accepts a ref |
+| `gemini-cli` | `gemini` | `gemini extensions install <git-url> --ref <tag>` | Enable/disable only | `--ref` |
+| `antigravity` | `agy` | `agy plugin install <dir\|p@mp>`; `agy plugin list --json` | Not observed | Marketplace or local directory |
+| `copilot` | `copilot` | `copilot plugin marketplace add`, then `copilot plugin install <p>@<mp>` | Not observed | Marketplace entry |
+| `cursor` | `cursor-agent` | `cursor-agent plugin marketplace add <git-url>`, then in-app install | Account level | Marketplace repository |
 
-The companion workspace spec,
-[Multi-Agent Plugin Distribution for the Workspace Toolkit](https://github.com/skills-yaml/workspace/blob/main/workspace/specs/backlog/developer-tooling/agent_plugin_distribution.md),
-defines the publisher side: one toolkit plugin with Agent Plugins 1.0,
-Claude, Codex and Gemini manifests, plus a pinned marketplace catalog. This
-spec defines the installer side. Without it, users must run six different
-CLIs by hand, and SKM's own skill links can duplicate plugin skills. The
-researched machine had stale toolkit links in `~/.claude/skills`, and plugin
-skills are namespaced (`<plugin>:<skill>`), so both copies would appear.
+On the researched machine, `agent` on PATH is a different product (Grok),
+so binary identity must be verified before execution.
+
+The companion workspace spec, "Multi-Agent Plugin Distribution for the
+Workspace Toolkit" (`workspace/specs/backlog/developer-tooling/agent_plugin_distribution.md`
+in `skills-yaml/workspace`, delivered as a separate PR that should merge
+first), defines the publisher side. It ships one toolkit plugin with Agent
+Plugins 1.0, Claude, Codex and Gemini manifests, committed at an immutable
+version tag, with pinned vendor marketplace files. This spec defines the
+installer side. Without it, users must run six different CLIs by hand, and
+SKM's own skill links can duplicate plugin skills. The researched machine had
+stale toolkit links in `~/.claude/skills`, and Claude Code namespaces plugin
+skills (`<plugin>:<skill>`), so both copies would appear.
 
 ## Goals
 
 1. Declare plugins in `skills.yaml` and install them into each selected
-   agent through that agent's native mechanism, at project or global scope.
-2. Record the resolved plugin identity, version, integrity and per-agent
-   result in `skills.lock.yaml`, so `skm check` can detect drift.
+   plugin-capable agent through that agent's native CLI, at user scope, and
+   at project scope where the agent supports it.
+2. Enforce the declared pin and record the resolved identity, version,
+   revision and per-agent result in `skills.lock.yaml`, so `skm check`
+   detects drift.
 3. Prevent the same skill from being delivered twice to one agent as both a
    link and a plugin.
 4. Keep link-only manifests and behavior unchanged.
@@ -52,11 +60,14 @@ skills are namespaced (`<plugin>:<skill>`), so both copies would appear.
 ## Non-Goals
 
 - Building or publishing plugins (companion workspace spec).
-- Hosting a marketplace inside SKM's registry (open question; not assumed).
-- Installing hooks, MCP servers or LSP servers on the user's behalf. SKM
-  only installs plugins that its own validation finds limited to skills and
-  agent definitions, unless a later spec widens this.
-- Managing vendor-curated marketplace plugins unrelated to `skills.yaml`.
+- An SKM registry-format plugin catalog. SKM consumes vendor marketplace
+  files and git sources wherever they are hosted, including the
+  `skills-yaml/registry` repository if the shared hosting question selects it.
+- Installing hooks, MCP servers or LSP servers. SKM only installs plugins
+  that its own validation finds limited to skills and agent definitions,
+  unless a later spec widens this.
+- Plugin delivery for agents without a declarative plugin system (Pi,
+  OpenCode, Cline, Kilo and the remaining SKM agents). They keep links.
 
 ## Proposed Behavior
 
@@ -67,112 +78,140 @@ An optional top-level `plugins` list in `skills.yaml`:
 ```yaml
 plugins:
   - name: workspace-toolkit
-    marketplace: <git-url-or-owner/repo>  # catalog source
-    version: 0.20.0                       # exact pin
-    agents: [claude, codex, copilot]      # optional; defaults to manifest agents
+    version: 0.20.0                 # exact pin
+    source:
+      marketplace: <git-url-or-owner/repo>  # vendor marketplace files
+      git: <git-url>                # package repository, for Gemini and verification
+      ref: 0.20.0                   # immutable tag; resolved to a SHA in the lock
+    agents: [claude, codex, copilot] # optional; defaults to manifest agents with plugin support
 ```
 
-- `version` is exact, and resolution fails when the catalog's entry differs.
+- `version` and `ref` are exact. A moving ref (a branch or a missing tag) is
+  rejected.
 - An agent listed for a plugin is the plugin's delivery target. For that
   agent, SKM skips links for any skill the plugin provides and reports the
   skip once.
-- Unsupported agents for plugin delivery fail validation with the list of
-  supported agents. They never silently fall back to links.
+- An explicitly listed agent without plugin support fails validation with
+  the supported list. SKM never silently falls back to links for it.
 
 ### Installation
 
-- `skm install` resolves each plugin from its catalog and verifies the pinned
-  revision or digest. It then installs through the agent's native CLI when
-  available, using the scope from `--global` (user) or project scope by
-  default where the agent supports it.
-- If a required native CLI is missing, SKM reports the agent as not installed
-  and exits nonzero. It does not write vendor state files directly. Direct
-  file installation is an open question.
+- `skm install` resolves the tag to a commit SHA, validates the package
+  content (see Security), then installs through each agent's native CLI.
+  It uses user scope with `--global`, and project scope by default only
+  where the scope matrix shows native project scope. Requesting project
+  scope for an agent without it fails with a clear message suggesting
+  `--global`.
+- Pin enforcement per agent: register the marketplace at the pinned ref
+  where the CLI supports it, pass Gemini `--ref`, and after every install
+  read the native `list --json` (or equivalent) output. If the installed
+  version or revision differs from the lock, SKM uninstalls it, reports
+  `failed` and exits nonzero.
+- SKM resolves each native binary by name, verifies its identity from its
+  version output before running it, and reports the agent as not installed
+  if the binary is missing or not the expected product. It does not write
+  vendor state files directly.
+- Native confirmation prompts are passed through to an interactive terminal.
+  Without a terminal, SKM reports `manual-action-required` for that agent.
+  It never passes `--consent`, `-y`, `--yes` or `--accept-command`.
 - Cursor has no CLI install command. SKM registers the marketplace and
-  reports the remaining in-app step as a manual action. It does not claim
-  installation.
+  reports the in-app step as `manual-action-required`.
 - Global installs reuse the user-owned manifest and home from the 0.10.0
   [global user installation](../../development/configuration/global-user-installation.md)
   contract.
 
-### Lockfile and checks
+### Lockfile, checks and output
 
-- `skills.lock.yaml` gains plugin entries: name, marketplace, version,
-  resolved revision or digest, and per-agent `{scope, status}`. Status is one
-  of `installed`, `manual-action-required` or `failed`.
-- `skm check` verifies each installed entry through native list commands
-  (for example `claude plugin list --json` and `agy plugin list --json`)
-  and fails on a missing, disabled or different-version plugin.
-- `skm list` shows plugins alongside skills.
+- `skills.lock.yaml` gains plugin entries: name, version, source, resolved
+  SHA, and per-agent `{scope, status}`. Status is one of `installed`,
+  `manual-action-required` or `failed`.
+- `skm check` verifies each installed entry through native list output and
+  fails on a missing, disabled or different-version plugin.
+- `skm list` shows plugins alongside skills, following the CLI output rules
+  in `DESIGN.md`.
 - `skm remove` uninstalls through the native CLI and removes lock entries.
   `skm clean` reports, but does not delete, plugin-provided skills that
-  collide with stale links.
+  collide with unmanaged links.
 
 ## Compatibility and Migration
 
 - Additive manifest field. Manifests without `plugins` behave exactly as
-  before. Older SKM versions reject or ignore the field per existing
-  unknown-field rules, and the minimum SKM version must be documented in the
-  workspace toolkit.
+  before.
+- Older SKM keeps unknown top-level keys through `SkillsConfig.metadata`
+  (`#[serde(flatten)]` in `src/config.rs`). It therefore silently ignores
+  `plugins` and installs links for every agent. This limitation is accepted.
+  The README documents the minimum SKM version for `plugins`, and the new
+  SKM records it in the lockfile so `skm check` on a new lock with an old
+  binary is visibly unsupported. Guarding the manifest itself is an open
+  question. No workspace toolkit change is required.
 - Migrating an agent from links to a plugin: SKM removes its own managed
   links for the plugin's skills for that agent, then installs the plugin. It
   never removes unmanaged links. It reports them as collisions.
-- Rollback: repin `version` or delete the `plugins` entry, then run
+- Rollback: repin `version`/`ref` or delete the `plugins` entry, then run
   `skm install`. Links return for agents no longer receiving the plugin.
 
 ## Security
 
-- Native CLIs may execute marketplace-declared commands (for example Claude's
-  `--accept-command`). SKM must never auto-accept such commands, and must
-  refuse plugins whose validated content includes hooks, MCP servers,
-  binaries or install scripts.
-- Catalog sources and pinned revisions are recorded in the lockfile. A
-  moving ref without a pin is rejected.
-- Native CLI invocations use argument vectors, never shell strings.
+- SKM never auto-accepts native consent or marketplace-declared commands
+  (see Installation) and refuses plugins whose validated content includes
+  hooks, MCP servers, binaries or install scripts.
+- Sources and resolved SHAs are recorded in the lockfile.
+- Native CLI invocations use argument vectors, never shell strings, and run
+  only after binary identity verification.
+
+## Risks
+
+- Vendor CLIs change quickly. Adapters must tolerate version drift and fail
+  closed when list output cannot be parsed.
+- Native marketplace clones can lag the pinned ref. Post-install
+  verification and rollback catch this, at the cost of a failed install.
+- Interactive consent prompts make unattended installs partial
+  (`manual-action-required`) by design.
 
 ## Affected Areas
 
 - `src/config.rs`, `src/config_editor.rs` (manifest `plugins` field)
 - New plugin module, plus `src/installer.rs`, `src/linker.rs` (delivery selection, link skipping)
 - `src/remover.rs`, `src/cleaner.rs` (uninstall and collision reporting)
-- Lockfile schema and `skm check` / `skm list`
-- `tests/`, `README.md`, `Taskfile.yml` (new focused test task)
+- Lockfile schema and `skm check` / `skm list` (`DESIGN.md` output rules)
+- `tests/`, `README.md`, `Taskfile.yml` (new `task test:plugins`)
 
 ## Acceptance Criteria
 
 | # | Criterion | Validation evidence |
 | --- | --- | --- |
 | A1 | A manifest without `plugins` produces byte-identical lockfiles and links compared with the previous release. | Regression test |
-| A2 | `plugins` entries validate: exact version, supported agents, known catalog, and clear errors otherwise. | Unit tests |
-| A3 | `skm install` installs a pinned plugin into Claude Code, Codex, Gemini CLI, Antigravity and Copilot via native CLIs at project and global scope. | Isolated integration tests with native CLIs, or recorded gaps per missing CLI |
-| A4 | Cursor reports `manual-action-required`, and SKM never claims it as installed. | Unit test with a fake runner |
+| A2 | `plugins` entries validate: exact version and immutable ref, supported agents, and clear errors otherwise. | Unit tests |
+| A3 | `skm install` installs a pinned plugin via native CLIs into Claude Code, Codex, Gemini CLI, Antigravity and Copilot at user scope, and into Claude Code at project scope. Project scope for an agent without it fails clearly. | Fake-runner tests plus isolated native runs, or recorded gaps per missing CLI |
+| A4 | Cursor, and any agent without a terminal for consent, reports `manual-action-required` and is never claimed as installed. | Fake-runner tests |
 | A5 | For an agent receiving the plugin, SKM creates no links for its skills and removes only its own previously managed links. | Integration test |
-| A6 | `skm check` fails on a missing, disabled or version-drifted plugin and passes after `skm install`. | Integration test with a fake runner plus one native run |
-| A7 | SKM refuses plugins containing hooks, MCP servers, binaries or install scripts, and never auto-accepts marketplace commands. | Negative tests |
+| A6 | `skm check` fails on a missing, disabled or version-drifted plugin, and a post-install revision mismatch is rolled back and reported `failed`. | Fake-runner tests plus one native run |
+| A7 | SKM refuses plugins with hooks, MCP servers, binaries or install scripts. It never passes `--consent`, `-y`, `--yes` or `--accept-command`, and refuses a binary whose identity does not match. | Negative tests |
 | A8 | `skm remove` uninstalls via the native CLI and clears lock entries. | Integration test |
 
 ## Validation Gates
 
-Changed components first: new unit and integration tests through
-`task test`, then `task check` (which includes `versions:check`,
-`workspace:check` and `coordination:check`) and `task build`. Affected
-consumers: `task test:global-home` for global scope and `task test:toolkit`
-plus `task test:bundle` for link selection. Native-CLI integration (A3, A6)
-runs only where the CLI is installed. Missing CLIs are recorded gaps, not
-passes. Final verification follows the pinned SDLC in
+Changed components first: `task test:plugins` (new), then `task test`,
+`task check` (including `versions:check`, `workspace:check` and
+`coordination:check`) and `task build`. Affected consumers:
+`task test:global-home` for global scope, and `task test:toolkit` plus
+`task test:bundle` for link selection. Native-CLI runs (A3, A6) happen only
+where the CLI is installed. Missing CLIs are recorded gaps, not passes.
+Final verification follows the pinned SDLC in
 `workspace/instructions/tech/sdlc.md`.
 
 ## Delivery Steps
 
-1. After 0.10.0 is released, register `skm-agent-plugins` (0.10.0 → 0.11.0)
-   and resolve the open questions.
+1. After 0.10.0 is released, register `skm-agent-plugins` (0.10.0 → 0.11.0),
+   resolve the open questions, and add the implementation plan required
+   before development.
 2. Add the manifest field, validation and lockfile schema (A1, A2).
-3. Add the native-runner abstraction with a fake runner, and the Claude and
-   Codex adapters (A3 partial, A6, A7).
-4. Add the Gemini, Antigravity and Copilot adapters, plus Cursor manual
-   reporting (A3, A4).
+3. Add the native-runner abstraction with binary identity checks and a fake
+   runner, and the Claude and Codex adapters (A3 partial, A6, A7).
+4. Add the Gemini, Antigravity and Copilot adapters, plus Cursor and no-TTY
+   manual reporting (A3, A4).
 5. Add delivery selection and link migration, plus remove and clean (A5, A8).
-6. Update the README, and run native-CLI evidence per agent.
+6. Update the README, and record native-CLI evidence per agent.
 
 ## Version Impact
 
@@ -192,7 +231,7 @@ reason.
 
 | Question | Default if not answered | Blocks |
 | --- | --- | --- |
+| Which git repository hosts the package and marketplace files? Shared with the workspace spec; one answer settles both. | The workspace spec's default (a new dedicated plugin repository) | Steps 3–4 native runs |
+| Should the manifest carry a schema marker so older SKM fails instead of silently ignoring `plugins`? | No marker; documented minimum version | Step 2 |
 | Native CLI only, or also direct file installation when a CLI is missing? | Native CLI only | Step 3 |
-| Should SKM's registry host plugin catalogs, or only reference external marketplaces? | External marketplace reference only | Step 2 |
-| Does a `plugins` entry name agents explicitly, or default to all manifest agents that support plugins? | Default to manifest agents with plugin support | Step 2 |
-| Should project scope be the default where both scopes exist? | Project scope; `--global` selects user scope | Step 3 |
+| Should project scope be the default for agents that support it? | Yes; `--global` selects user scope | Step 3 |
