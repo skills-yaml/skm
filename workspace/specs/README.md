@@ -43,6 +43,7 @@ reopened, is superseded, or materially changes why it is in its state.
 <!-- SPEC-CATALOG:START -->
 | Spec | Primary feature | State | Status rationale |
 | --- | --- | --- | --- |
+| [agent-plugin-support.md](backlog/agents/agent-plugin-support.md) | `agents` | `backlog` | Accepted proposal from 2026-12-14; the planned 0.11.0 reservation waits for the open 0.10.0 release, so versions:check fails until it is registered. |
 | [bundle-skill-entries.md](development/workspace-toolkit/bundle-skill-entries.md) | `workspace-toolkit` | `development` | Reviewed bundle entries, release history and final-review repairs are integrated locally through `04cd30e`; combined acceptance and remote `development` integration remain pending. Shares the applied 0.10.0 reservation. |
 | [unify-bundle-into-skills-list.md](development/workspace-toolkit/unify-bundle-into-skills-list.md) | `workspace-toolkit` | `development` | Reviewed unified add, maintenance and final-review repairs are integrated locally through `04cd30e`; combined acceptance and remote `development` integration remain pending. Shares the applied 0.10.0 reservation. |
 | [global-user-installation.md](development/configuration/global-user-installation.md) | `configuration` | `development` | Reviewed S1–S4 slices, cold-cache removal and hermetic test-fixture repairs are integrated locally through `ec7f2b8`; updated PR CI, final combined review, acceptance and remote `development` integration remain pending. The shared 0.10.0 reservation is applied. |
