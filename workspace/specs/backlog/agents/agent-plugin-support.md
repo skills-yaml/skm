@@ -98,10 +98,12 @@ plugins:
 
 - `skm install` resolves the tag to a commit SHA, validates the package
   content (see Security), then installs through each agent's native CLI.
-  It uses user scope with `--global`, and project scope by default only
-  where the scope matrix shows native project scope. Requesting project
-  scope for an agent without it fails with a clear message suggesting
-  `--global`.
+  With `--global` it uses user scope. Without `--global` it uses project
+  scope, and only for agents where the scope matrix shows native project
+  scope. A project install never changes user-global state. Agents without
+  native project scope are reported `requires-global`, with a message
+  suggesting `--global`, and the command exits nonzero. The lock records the
+  scope actually used per agent.
 - Pin enforcement per agent: register the marketplace at the pinned ref
   where the CLI supports it, pass Gemini `--ref`, and after every install
   read the native `list --json` (or equivalent) output. If the installed
@@ -124,7 +126,7 @@ plugins:
 
 - `skills.lock.yaml` gains plugin entries: name, version, source, resolved
   SHA, and per-agent `{scope, status}`. Status is one of `installed`,
-  `manual-action-required` or `failed`.
+  `manual-action-required`, `requires-global` or `failed`.
 - `skm check` verifies each installed entry through native list output and
   fails on a missing, disabled or different-version plugin.
 - `skm list` shows plugins alongside skills, following the CLI output rules
@@ -140,10 +142,13 @@ plugins:
 - Older SKM keeps unknown top-level keys through `SkillsConfig.metadata`
   (`#[serde(flatten)]` in `src/config.rs`). It therefore silently ignores
   `plugins` and installs links for every agent. This limitation is accepted.
-  The README documents the minimum SKM version for `plugins`, and the new
-  SKM records it in the lockfile so `skm check` on a new lock with an old
-  binary is visibly unsupported. Guarding the manifest itself is an open
-  question. No workspace toolkit change is required.
+  The README documents the minimum SKM version for `plugins`. The lockfile
+  also keeps unknown keys (`SkillsLock.metadata` in `src/toolkit.rs`), so the
+  guard is the existing schema check, which rejects any value other than
+  `schema_version: 1`. When `plugins` is present, SKM writes lockfile
+  `schema_version: 2`, which older SKM rejects. Without `plugins` the lock
+  stays at schema 1 and byte-identical (A1). Guarding the manifest itself is
+  an open question. No workspace toolkit change is required.
 - Migrating an agent from links to a plugin: SKM removes its own managed
   links for the plugin's skills for that agent, then installs the plugin. It
   never removes unmanaged links. It reports them as collisions.
@@ -182,12 +187,13 @@ plugins:
 | --- | --- | --- |
 | A1 | A manifest without `plugins` produces byte-identical lockfiles and links compared with the previous release. | Regression test |
 | A2 | `plugins` entries validate: exact version and immutable ref, supported agents, and clear errors otherwise. | Unit tests |
-| A3 | `skm install` installs a pinned plugin via native CLIs into Claude Code, Codex, Gemini CLI, Antigravity and Copilot at user scope, and into Claude Code at project scope. Project scope for an agent without it fails clearly. | Fake-runner tests plus isolated native runs, or recorded gaps per missing CLI |
+| A3 | `skm install` installs a pinned plugin via native CLIs into Claude Code, Codex, Gemini CLI, Antigravity and Copilot at user scope, and into Claude Code at project scope. Without `--global`, agents lacking project scope report `requires-global`, user state is untouched, and the lock records each scope used. | Fake-runner tests plus isolated native runs, or recorded gaps per missing CLI |
 | A4 | Cursor, and any agent without a terminal for consent, reports `manual-action-required` and is never claimed as installed. | Fake-runner tests |
 | A5 | For an agent receiving the plugin, SKM creates no links for its skills and removes only its own previously managed links. | Integration test |
 | A6 | `skm check` fails on a missing, disabled or version-drifted plugin, and a post-install revision mismatch is rolled back and reported `failed`. | Fake-runner tests plus one native run |
 | A7 | SKM refuses plugins with hooks, MCP servers, binaries or install scripts. It never passes `--consent`, `-y`, `--yes` or `--accept-command`, and refuses a binary whose identity does not match. | Negative tests |
 | A8 | `skm remove` uninstalls via the native CLI and clears lock entries. | Integration test |
+| A9 | A lock with `plugins` is written at schema 2, and SKM's existing schema check rejects locks with an unsupported schema version. | Unit tests |
 
 ## Validation Gates
 
@@ -205,7 +211,7 @@ Final verification follows the pinned SDLC in
 1. After 0.10.0 is released, register `skm-agent-plugins` (0.10.0 → 0.11.0),
    resolve the open questions, and add the implementation plan required
    before development.
-2. Add the manifest field, validation and lockfile schema (A1, A2).
+2. Add the manifest field, validation and lockfile schema 2 (A1, A2, A9).
 3. Add the native-runner abstraction with binary identity checks and a fake
    runner, and the Claude and Codex adapters (A3 partial, A6, A7).
 4. Add the Gemini, Antigravity and Copilot adapters, plus Cursor and no-TTY
