@@ -6,12 +6,7 @@ State: backlog
 
 Primary feature: `agents`
 
-Status rationale: Accepted proposal written on 2026-12-14 at the user's
-request. Its planned 0.11.0 reservation cannot be registered while the
-applied 0.10.0 release (`skm-global-user-installation`) is still open,
-because the ledger allows one open release per component. The user chose a
-draft PR with the reservation deferred. `task versions:check` fails on this
-branch until 0.10.0 is released and `skm-agent-plugins` is registered.
+Status rationale: Accepted proposal from 2026-12-14. The 0.11.0 reservation is planned after verified 0.10.0 production publication. The companion publisher spec merged in Workspace PR #157. Open design questions and implementation planning remain before development.
 
 ## Problem and Evidence
 
@@ -208,9 +203,7 @@ Final verification follows the pinned SDLC in
 
 ## Delivery Steps
 
-1. After 0.10.0 is released, register `skm-agent-plugins` (0.10.0 → 0.11.0),
-   resolve the open questions, and add the implementation plan required
-   before development.
+1. Resolve the open questions and add the implementation plan before development.
 2. Add the manifest field, validation and lockfile schema 2 (A1, A2, A9).
 3. Add the native-runner abstraction with binary identity checks and a fake
    runner, and the Claude and Codex adapters (A3 partial, A6, A7).
@@ -223,7 +216,7 @@ Final verification follows the pinned SDLC in
 
 | Component | Impact | Release | Rationale |
 | --- | --- | --- | --- |
-| skm | minor | skm-agent-plugins | Adds a compatible manifest field and plugin installation; planned 0.11.0 after released 0.10.0, not registrable until skm-global-user-installation is released. |
+| skm | minor | skm-agent-plugins | Adds a compatible manifest field and plugin installation; uses the planned 0.11.0 reservation. |
 
 ## Memory Impact
 
