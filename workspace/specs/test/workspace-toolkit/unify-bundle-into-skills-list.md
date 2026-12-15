@@ -2,15 +2,11 @@
 
 ## Status
 
-State: development
+State: test
 
 Primary feature: `workspace-toolkit`
 
-Status rationale: Reviewed unified add, maintenance and final-review repairs
-are integrated in local peer revision `04cd30e`. Local peer integration is
-not a remote `development` merge; combined acceptance, final candidate review
-and shared-test delivery remain pending. The applied shared 0.10.0 reservation
-is unchanged.
+Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02. Live `main` points to the same revision. Push CI runs `46915527068` and `46916734202` passed. Final exact-candidate review and acceptance reconciliation remain open. The shared 0.10.0 reservation is applied. Production publication is tracked separately.
 
 ## Problem and Evidence
 
