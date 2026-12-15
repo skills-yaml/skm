@@ -26,7 +26,7 @@ installed CLIs:
 | --- | --- | --- | --- | --- |
 | `claude` | `claude` | `claude plugin install <p>@<mp> --scope …` | Yes (`user\|project\|local`) | Marketplace entry pins ref/SHA |
 | `codex` | `codex` | `codex plugin marketplace add`, then `codex plugin add <p>@<mp>` | Not observed | Marketplace entry; `marketplace add` accepts a ref |
-| `gemini-cli` | `gemini` | `gemini extensions install <git-url> --ref <tag>` | Enable/disable only | `--ref` |
+| `gemini-cli` | `gemini` | `gemini extensions install <git-url> --ref <ref>` or `<local-path>` | Enable/disable only | Local checkout of the exact version directory at the pinned SHA (Registry subdirectory unconfirmed) |
 | `antigravity` | `agy` | `agy plugin install <dir\|p@mp>`; `agy plugin list --json` | Not observed | Marketplace or local directory |
 | `copilot` | `copilot` | `copilot plugin marketplace add`, then `copilot plugin install <p>@<mp>` | Not observed | Marketplace entry |
 | `cursor` | `cursor-agent` | `cursor-agent plugin marketplace add <git-url>`, then in-app install | Account level | Marketplace repository |
@@ -111,7 +111,8 @@ plugins:
   suggesting `--global`, and the command exits nonzero. The lock records the
   scope actually used per agent.
 - Pin enforcement per agent: register the marketplace at the pinned ref
-  where the CLI supports it (an agent that cannot is reported unpinned),
+  where the CLI supports it (an agent that cannot is refused as
+  unsupported for pinned installs; SKM never installs unpinned),
   install Gemini from a local checkout of the exact version directory at the
   pinned SHA unless native tests confirm subdirectory installs, and after every install
   read the native `list --json` (or equivalent) output. If the installed
@@ -245,7 +246,7 @@ reason.
 
 | Question | Default if not answered | Blocks |
 | --- | --- | --- |
-| Which CLIs can register a marketplace at a tag or SHA, and accept relative subdirectory sources? Shared with the Registry spec (open questions 2–3). | Report agents that cannot as unpinned or unsupported | Step 3 native runs |
+| Which CLIs can register a marketplace at a tag or SHA, and accept relative subdirectory sources? Shared with the Registry spec (open questions 2–3). | Refuse agents that cannot pin as unsupported | Step 3 native runs |
 | Should the manifest carry a schema marker so older SKM fails instead of silently ignoring `plugins`? | No marker; documented minimum version | Step 2 |
 | Native CLI only, or also direct file installation when a CLI is missing? | Native CLI only | Step 3 |
 | Should project scope be the default for agents that support it? | Yes; `--global` selects user scope | Step 3 |
