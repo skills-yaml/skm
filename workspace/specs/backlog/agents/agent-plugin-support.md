@@ -38,8 +38,13 @@ The companion workspace spec, "Multi-Agent Plugin Distribution for the
 Workspace Toolkit" (`workspace/specs/backlog/developer-tooling/agent_plugin_distribution.md`
 in `skills-yaml/workspace`, delivered as a separate PR that should merge
 first), defines the publisher side. It ships one toolkit plugin with Agent
-Plugins 1.0, Claude, Codex and Gemini manifests, committed at an immutable
-version tag, with pinned vendor marketplace files. This spec defines the
+Plugins 1.0, Claude, Codex and Gemini manifests. On 2026-12-15 the user
+decided that the Registry (`skills-yaml/registry`) hosts and manages plugins:
+its companion spec "Manage Agent Plugins In The Registry"
+(`docs/specs/backlog/manage-agent-plugins.md`) stores each release as the
+immutable directory `plugins/<ns>/<id>/v<version>/`, generates the vendor
+marketplace files, tags each release to `main` as
+`plugin/<ns>/<id>/v<version>`, and defines the plugin content policy. This spec defines the
 installer side. Without it, users must run six different CLIs by hand, and
 SKM's own skill links can duplicate plugin skills. The researched machine had
 stale toolkit links in `~/.claude/skills`, and Claude Code namespaces plugin
@@ -60,12 +65,11 @@ skills (`<plugin>:<skill>`), so both copies would appear.
 ## Non-Goals
 
 - Building or publishing plugins (companion workspace spec).
-- An SKM registry-format plugin catalog. SKM consumes vendor marketplace
-  files and git sources wherever they are hosted, including the
-  `skills-yaml/registry` repository if the shared hosting question selects it.
+- An SKM-specific plugin catalog. SKM consumes the Registry's generated
+  vendor marketplace files and its tagged plugin directories.
 - Installing hooks, MCP servers or LSP servers. SKM only installs plugins
-  that its own validation finds limited to skills and agent definitions,
-  unless a later spec widens this.
+  that satisfy the Registry plugin content policy (`PLUGIN_STRUCTURE.md`),
+  re-checked locally, unless a later spec widens this.
 - Plugin delivery for agents without a declarative plugin system (Pi,
   OpenCode, Cline, Kilo and the remaining SKM agents). They keep links.
 
@@ -80,14 +84,16 @@ plugins:
   - name: workspace-toolkit
     version: 0.20.0                 # exact pin
     source:
-      marketplace: <git-url-or-owner/repo>  # vendor marketplace files
-      git: <git-url>                # package repository, for Gemini and verification
-      ref: 0.20.0                   # immutable tag; resolved to a SHA in the lock
+      marketplace: skills-yaml/registry      # Registry vendor marketplace files
+      path: plugins/workspace/workspace-toolkit/v0.20.0  # exact version directory
+      ref: plugin/workspace/workspace-toolkit/v0.20.0    # protected release tag; SHA in the lock
     agents: [claude, codex, copilot] # optional; defaults to manifest agents with plugin support
 ```
 
-- `version` and `ref` are exact. A moving ref (a branch or a missing tag) is
-  rejected.
+- `version`, `path` and `ref` are exact and must agree. A moving ref (a
+  branch or a missing tag) is rejected, and the resolved SHA must be reachable
+  from Registry `main` (released, not only on `develop`). A version listed in
+  Registry `WITHDRAWN.yaml` is refused.
 - An agent listed for a plugin is the plugin's delivery target. For that
   agent, SKM skips links for any skill the plugin provides and reports the
   skip once.
@@ -97,7 +103,7 @@ plugins:
 ### Installation
 
 - `skm install` resolves the tag to a commit SHA, validates the package
-  content (see Security), then installs through each agent's native CLI.
+  directory at `path` (see Security), then installs through each agent's native CLI.
   With `--global` it uses user scope. Without `--global` it uses project
   scope, and only for agents where the scope matrix shows native project
   scope. A project install never changes user-global state. Agents without
@@ -105,7 +111,9 @@ plugins:
   suggesting `--global`, and the command exits nonzero. The lock records the
   scope actually used per agent.
 - Pin enforcement per agent: register the marketplace at the pinned ref
-  where the CLI supports it, pass Gemini `--ref`, and after every install
+  where the CLI supports it (an agent that cannot is reported unpinned),
+  install Gemini from a local checkout of the exact version directory at the
+  pinned SHA unless native tests confirm subdirectory installs, and after every install
   read the native `list --json` (or equivalent) output. If the installed
   version or revision differs from the lock, SKM uninstalls it, reports
   `failed` and exits nonzero.
@@ -158,8 +166,8 @@ plugins:
 ## Security
 
 - SKM never auto-accepts native consent or marketplace-declared commands
-  (see Installation) and refuses plugins whose validated content includes
-  hooks, MCP servers, binaries or install scripts.
+  (see Installation) and refuses plugins that violate the Registry plugin
+  content policy (`PLUGIN_STRUCTURE.md`).
 - Sources and resolved SHAs are recorded in the lockfile.
 - Native CLI invocations use argument vectors, never shell strings, and run
   only after binary identity verification.
@@ -186,12 +194,12 @@ plugins:
 | # | Criterion | Validation evidence |
 | --- | --- | --- |
 | A1 | A manifest without `plugins` produces byte-identical lockfiles and links compared with the previous release. | Regression test |
-| A2 | `plugins` entries validate: exact version and immutable ref, supported agents, and clear errors otherwise. | Unit tests |
+| A2 | `plugins` entries validate: exact version, matching `path` and protected tag ref, supported agents, and clear errors otherwise. | Unit tests |
 | A3 | `skm install` installs a pinned plugin via native CLIs into Claude Code, Codex, Gemini CLI, Antigravity and Copilot at user scope, and into Claude Code at project scope. Without `--global`, agents lacking project scope report `requires-global`, user state is untouched, and the lock records each scope used. | Fake-runner tests plus isolated native runs, or recorded gaps per missing CLI |
 | A4 | Cursor, and any agent without a terminal for consent, reports `manual-action-required` and is never claimed as installed. | Fake-runner tests |
 | A5 | For an agent receiving the plugin, SKM creates no links for its skills and removes only its own previously managed links. | Integration test |
 | A6 | `skm check` fails on a missing, disabled or version-drifted plugin, and a post-install revision mismatch is rolled back and reported `failed`. | Fake-runner tests plus one native run |
-| A7 | SKM refuses plugins with hooks, MCP servers, binaries or install scripts. It never passes `--consent`, `-y`, `--yes` or `--accept-command`, and refuses a binary whose identity does not match. | Negative tests |
+| A7 | SKM refuses plugins that violate the Registry plugin content policy, and unreleased or withdrawn versions. It never passes `--consent`, `-y`, `--yes` or `--accept-command`, and refuses a binary whose identity does not match. | Negative tests |
 | A8 | `skm remove` uninstalls via the native CLI and clears lock entries. | Integration test |
 | A9 | A lock with `plugins` is written at schema 2, and SKM's existing schema check rejects locks with an unsupported schema version. | Unit tests |
 
@@ -237,7 +245,7 @@ reason.
 
 | Question | Default if not answered | Blocks |
 | --- | --- | --- |
-| Which git repository hosts the package and marketplace files? Shared with the workspace spec; one answer settles both. | The workspace spec's default (a new dedicated plugin repository) | Steps 3–4 native runs |
+| Which CLIs can register a marketplace at a tag or SHA, and accept relative subdirectory sources? Shared with the Registry spec (open questions 2–3). | Report agents that cannot as unpinned or unsupported | Step 3 native runs |
 | Should the manifest carry a schema marker so older SKM fails instead of silently ignoring `plugins`? | No marker; documented minimum version | Step 2 |
 | Native CLI only, or also direct file installation when a CLI is missing? | Native CLI only | Step 3 |
 | Should project scope be the default for agents that support it? | Yes; `--global` selects user scope | Step 3 |
