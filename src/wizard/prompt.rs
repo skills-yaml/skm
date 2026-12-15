@@ -843,6 +843,55 @@ mod tests {
     }
 
     #[test]
+    fn toolkit_prompts_preserve_existing_workspace_pins_without_editing_them() {
+        let (_directory, mut document) = fresh();
+        let workspace: Value = serde_yaml::from_str(
+            "standard: workspace-docs@5.0.0\nsource: workspace/standards\nrevision: abc123\nintegrity: sha256:example\n",
+        )
+        .unwrap();
+        document.value["workspace"] = workspace.clone();
+        document.value["extension"] = Value::String("keep".into());
+        document.save(false).unwrap();
+        document = Document::load(&document.path, None, false).unwrap();
+
+        // Change the project name, keep the core selections, edit toolkit settings, then save.
+        let answers = concat!(
+            "updated\n",
+            "\n\n",
+            "\n\n",
+            "y\n",
+            "toolkit/manifest.yaml\n1.0.0\ncore\nreviewer\n",
+            "\n"
+        );
+        let (saved, output) = run(&mut document, answers);
+        assert!(saved);
+        assert!(output.contains("== Optional toolkit settings =="));
+        assert!(output.contains("Current optional configuration: none."));
+        assert!(output.contains("Toolkit manifest ["));
+        assert!(output.contains("Toolkit version ["));
+        assert!(output.contains("Bundles (comma-separated) ["));
+        assert!(output.contains("Profiles (comma-separated) ["));
+        for label in [
+            "Workspace standard [",
+            "Workspace source [",
+            "Workspace revision [",
+            "Workspace integrity [",
+        ] {
+            assert!(!output.contains(label));
+        }
+        assert!(output.contains("workspace:"));
+        let saved: Value =
+            serde_yaml::from_str(&fs::read_to_string(&document.path).unwrap()).unwrap();
+        assert_eq!(saved["name"], "updated");
+        assert_eq!(saved["toolkit"]["manifest"], "toolkit/manifest.yaml");
+        assert_eq!(saved["toolkit"]["version"], "1.0.0");
+        assert_eq!(saved["bundles"][0], "core");
+        assert_eq!(saved["profiles"][0], "reviewer");
+        assert_eq!(saved["workspace"], workspace);
+        assert_eq!(saved["extension"], "keep");
+    }
+
+    #[test]
     fn global_prompt_saves_agents_and_cancel_preserves_metadata() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("skills.yaml");
