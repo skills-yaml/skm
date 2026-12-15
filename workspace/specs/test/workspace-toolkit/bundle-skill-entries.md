@@ -2,16 +2,11 @@
 
 ## Status
 
-State: development
+State: test
 
 Primary feature: `workspace-toolkit`
 
-Status rationale: Bundle entries, exact release history and reviewed final
-review repairs are integrated in local peer revision `04cd30e`. This is not a
-remote `development` merge; final combined review, acceptance and shared-test
-delivery remain pending. The separate default registry publisher's history has
-not been updated; exact pins require published history. The applied shared
-0.10.0 reservation is unchanged.
+Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02. Live `main` points to the same revision. Push CI runs `46915527068` and `46916734202` passed. Final exact-candidate review and acceptance reconciliation remain open. The shared 0.10.0 reservation is applied. Production publication is tracked separately.
 
 ## Problem and Evidence
 
@@ -240,7 +235,7 @@ workspace/agents/memory/changelog.md on 2026-11-10: registry bundles are
 first-class `kind: bundle` entries in skills.yaml, resolved at install time,
 with the lockfile tracking both bundle and members.
 
-The exact published-version decision is recorded in decisions.md and changelog.md on 2026-11-26; combined acceptance and remote delivery remain pending.
+The exact published-version decision is recorded in decisions.md and changelog.md on 2026-11-26; combined acceptance remains open.
 
 ## Local final-review evidence
 
