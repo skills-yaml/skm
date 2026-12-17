@@ -1,3 +1,7 @@
+// Consumed by native adapters in Wave 2
+#[allow(dead_code)]
+pub(crate) mod runner;
+
 use crate::config::{supports_plugins, SkillsConfig};
 use serde::Serialize;
 
