@@ -98,3 +98,64 @@ fn global_base_settings_keep_opaque_plugin_metadata() {
     );
     assert_eq!(fs::read_to_string(settings).unwrap(), bytes);
 }
+
+#[test]
+fn bootstrap_rejects_unknown_manifest_agent_before_writing_user_state() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join(".skm");
+    fs::create_dir(&state).unwrap();
+    let manifest = state.join("skills.yaml");
+    let invalid = INVALID_PLUGIN_MANIFEST
+        .replace("ref: main", "ref: plugin/workspace/toolkit/v1.2.3")
+        .replace("agents: [codex]", "agents: [codex, typo]");
+    fs::write(&manifest, &invalid).unwrap();
+
+    let args = ["config", "show", "--global"];
+    let result = skm(home.path(), &args);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Unsupported agent 'typo'"));
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), invalid);
+    assert!(!state.join("config.yaml").exists());
+    assert!(!state.join("cache").exists());
+
+    let valid = invalid.replace("codex, typo", "codex, grok");
+    fs::write(&manifest, &valid).unwrap();
+    let result = skm(home.path(), &args);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_to_string(manifest).unwrap(), valid);
+    assert!(state.join("config.yaml").is_file());
+    assert!(state.join("cache").is_dir());
+}
+
+#[test]
+fn config_set_rejects_unknown_plugin_fields_before_rewrite() {
+    let home = tempfile::tempdir().unwrap();
+    let manifest = home.path().join("skills.yaml");
+    let valid =
+        INVALID_PLUGIN_MANIFEST.replace("ref: main", "ref: plugin/workspace/toolkit/v1.2.3");
+    for (field, invalid) in [
+        (
+            "agent",
+            valid.replace("    source:", "    agent: [claude]\n    source:"),
+        ),
+        (
+            "agents",
+            valid.replace("    source:", "    source:\n      agents: [claude]"),
+        ),
+    ] {
+        fs::write(&manifest, &invalid).unwrap();
+
+        let result = skm(home.path(), &["config", "set", "name", "edited"]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{field}");
+        assert!(
+            stderr.contains(&format!("unknown field `{field}`")),
+            "{stderr}"
+        );
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), invalid);
+    }
+}

@@ -76,6 +76,7 @@ impl SkillSpec {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PluginSpec {
     pub name: String,
     pub version: String,
@@ -85,6 +86,7 @@ pub struct PluginSpec {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PluginSource {
     pub marketplace: String,
     pub path: String,
@@ -187,6 +189,11 @@ pub(crate) fn validate_plugin_declarations(
         "gemini-cli",
         "cursor",
     ];
+
+    if plugins.is_empty() {
+        return Ok(());
+    }
+    crate::linker::validate_agents(manifest_agents)?;
 
     let mut targets = HashSet::new();
     for plugin in plugins {

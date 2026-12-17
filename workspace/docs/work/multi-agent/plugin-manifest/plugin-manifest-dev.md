@@ -7,7 +7,7 @@ status: handoff
 base_revision: 9a947fd395c7abd43f941ee2207fd19007a3b3fb
 task_ref: detached
 branch_authorization: none
-updated_at: 2026-12-17T11:05:05Z
+updated_at: 2026-12-17T11:09:04Z
 scope:
   - Taskfile.yml
   - src/cleaner.rs
@@ -38,12 +38,17 @@ and literal validation of Registry coordinates and expanded per-agent targets.
 Used the same rules in manifest loading, config editing, and direct skill
 mutation reads. Preserved unrelated manifest metadata and base settings.
 
+Resolved both findings on the first checkpoint. Manifest-wide agent validation
+now rejects unknown agents before global bootstrap writes. Unknown fields in
+plugin entries and sources now fail parsing before a manifest rewrite.
+
 ## Validation
 
-Passed `task test:plugins` (seven tests), then `task test:registry-format`,
-`task test:global-home`, `task test:toolkit`, and `task test:bundle`.
-The plugin tests cover YAML round trips, Registry version and identity rules,
-explicit and implicit agent targets, and rejection before a project write.
+The two new CLI regressions reproduced the review findings on the first
+checkpoint. After the fixes, `task test:plugins` (nine tests) passed, followed
+by `task test:registry-format`, `task test:global-home`, `task test:toolkit`,
+and `task test:bundle`. The bootstrap regression also verifies that a known
+link-only agent remains valid in the manifest.
 
 ## Blockers and Dependencies
 
