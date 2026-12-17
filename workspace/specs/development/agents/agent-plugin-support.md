@@ -2,11 +2,11 @@
 
 ## Status
 
-State: backlog
+State: development
 
 Primary feature: `agents`
 
-Status rationale: Accepted proposal from 2026-12-14. The 0.11.0 reservation is planned after verified 0.10.0 production publication. The companion publisher spec merged in Workspace PR #157. Open design questions and implementation planning remain before development.
+Status rationale: Development started with the fail-closed native capability decisions and the applied SKM 0.11.0 reservation. The companion publisher spec merged in Workspace PR #157. Registry publication and native adapter qualification remain pending.
 
 ## Problem and Evidence
 
@@ -272,7 +272,7 @@ Final verification follows the pinned SDLC in
 
 ## Delivery Steps
 
-1. Resolve the open questions and add the implementation plan before development.
+1. Start development with the decisions below and apply the SKM 0.11.0 reservation.
 2. Add the manifest field, validation and both scope locks and schema 2 (A1, A2, A9, A10).
 3. Add the native-runner abstraction with binary identity checks and a fake
    runner, and the Claude and Codex adapters (A3 partial, A6, A7).
@@ -285,19 +285,23 @@ Final verification follows the pinned SDLC in
 
 | Component | Impact | Release | Rationale |
 | --- | --- | --- | --- |
-| skm | minor | skm-agent-plugins | Adds plugin installation and a new plugin lock schema under the planned 0.11.0 reservation. |
+| skm | minor | skm-agent-plugins | Adds plugin installation and a new plugin lock schema under the 0.11.0 reservation applied at development start. |
 
 ## Memory Impact
 
 Status: pending
 
-Rationale: Proposal only. On delivery, record the plugin delivery contract
-and native-runner decision in project memory, or resolve this to none with a
-reason.
+Rationale: Native capabilities and the final delivery contract are still
+unverified. Reconcile project memory when delivery evidence is available.
 
-## Open Questions
+## Development Decisions
 
-| Question | Default if not answered | Blocks |
-| --- | --- | --- |
-| Which CLIs can register a marketplace at a tag or SHA, and accept relative subdirectory sources? Shared with the Registry spec (open questions 2–3). | Refuse agents that cannot pin as unsupported | Step 3 native runs |
-| Which platform-specific trust sources and native rollback operations can each adapter verify? | Disable automatic mutation until proven | Steps 3–5 |
+1. Refuse pinned installs for agents whose pinning is unproven. A marketplace
+   route must demonstrate registration at a tag or SHA and resolution of the
+   exact relative version directory before SKM enables it. Qualify these
+   capabilities with the Registry spec (open questions 2–3).
+2. Keep automatic native mutation disabled per CLI version and scope until
+   isolated tests prove trusted executable selection, scope isolation, native
+   readback bound to the pinned release, and rollback of verified SKM changes.
+   Record the platform-specific trust sources and rollback operations for each
+   enabled route.
