@@ -94,7 +94,7 @@ pub struct PluginSource {
 }
 
 impl PluginSpec {
-    fn validate_pin(&self) -> Result<&str, Box<dyn std::error::Error>> {
+    pub(crate) fn validate_pin(&self) -> Result<&str, Box<dyn std::error::Error>> {
         if self.source.marketplace != "skills-yaml/registry" {
             return Err(format!(
                 "Plugin '{}' requires the skills-yaml/registry marketplace",
@@ -177,19 +177,17 @@ fn valid_plugin_version(version: &str) -> bool {
         && build.is_none_or(|value| value.split('.').all(identifier))
 }
 
+pub(crate) fn supports_plugins(agent: &str) -> bool {
+    matches!(
+        agent,
+        "claude" | "codex" | "copilot" | "antigravity" | "gemini-cli" | "cursor"
+    )
+}
+
 pub(crate) fn validate_plugin_declarations(
     plugins: &[PluginSpec],
     manifest_agents: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    const PLUGIN_AGENTS: &[&str] = &[
-        "claude",
-        "codex",
-        "copilot",
-        "antigravity",
-        "gemini-cli",
-        "cursor",
-    ];
-
     if plugins.is_empty() {
         return Ok(());
     }
@@ -199,7 +197,7 @@ pub(crate) fn validate_plugin_declarations(
     for plugin in plugins {
         let namespace = plugin.validate_pin()?;
         for agent in plugin.agents.as_deref().unwrap_or(manifest_agents) {
-            if !PLUGIN_AGENTS.contains(&agent.as_str()) {
+            if !supports_plugins(agent) {
                 if plugin.agents.is_some() {
                     return Err(format!(
                         "Plugin '{}' does not support agent '{agent}'",
