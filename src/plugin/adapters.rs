@@ -63,31 +63,31 @@ impl Agent {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(dead_code, reason = "Wave 4 supplies native qualification rows")]
-enum Route {
+pub(super) enum Route {
     Marketplace,
     Directory,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Capability {
-    agent: Agent,
-    version: &'static str,
-    scope: Scope,
-    route: Route,
-    requires_terminal: bool,
-    can_restore: bool,
+pub(super) struct Capability {
+    pub(super) agent: Agent,
+    pub(super) version: &'static str,
+    pub(super) scope: Scope,
+    pub(super) route: Route,
+    pub(super) requires_terminal: bool,
+    pub(super) can_restore: bool,
 }
 
-const QUALIFIED: &[Capability] = &[];
+pub(super) const QUALIFIED: &[Capability] = &[];
 const REGISTRY: &str = "skills-yaml/registry";
 // Candidate native alias used in fixtures. Wave 4 must verify it before qualification.
 const MARKETPLACE: &str = "registry";
-const TERMINAL_REQUIRED: &str = "Native plugin consent requires a terminal. Run `skm install` interactively in the requested scope.";
+pub(super) const TERMINAL_REQUIRED: &str = "Native plugin consent requires a terminal. Run `skm install` interactively in the requested scope.";
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct NativeInstallation {
-    native_id: String,
+pub(super) struct NativeInstallation {
+    pub(super) native_id: String,
     enabled: bool,
     scope: Scope,
     version: String,
@@ -135,7 +135,7 @@ fn run(runner: &mut impl NativeRunner, args: &[&str], invocation: Invocation) ->
     Ok(output.stdout)
 }
 
-fn native_id(capability: Capability, release: &Release) -> Result<String> {
+pub(super) fn native_id(capability: Capability, release: &Release) -> Result<String> {
     validate_identifier(&release.id)?;
     crate::linker::valid_id(&release.id)?;
     validate_identifier(&release.source.marketplace)?;
@@ -160,7 +160,7 @@ fn native_id(capability: Capability, release: &Release) -> Result<String> {
     Ok(id)
 }
 
-fn read_native(
+pub(super) fn read_native(
     runner: &mut impl NativeRunner,
     capability: Capability,
     release: &Release,
@@ -200,7 +200,7 @@ fn read_native(
     Ok(matched)
 }
 
-fn verify_native(
+pub(super) fn verify_native(
     native: &NativeInstallation,
     release: &Release,
     scope: Scope,
@@ -228,12 +228,17 @@ fn verify_native(
     Ok(())
 }
 
-fn validate_package(release: &Release, package: &VerifiedPluginRelease) -> Result<()> {
+pub(super) fn namespaced_skill_ids(namespace: &str, ids: &[String]) -> Vec<String> {
+    ids.iter().map(|id| format!("{namespace}/{id}")).collect()
+}
+
+pub(super) fn validate_package(release: &Release, package: &VerifiedPluginRelease) -> Result<()> {
     if package.namespace != release.namespace
         || package.id != release.id
         || package.version != release.version
         || package.commit_sha != release.resolved_sha
-        || package.provided_skills != release.provided_skills
+        || namespaced_skill_ids(&package.namespace, &package.provided_skills)
+            != release.provided_skills
     {
         return Err("Verified Registry package differs from the requested plugin release".into());
     }
@@ -241,7 +246,7 @@ fn validate_package(release: &Release, package: &VerifiedPluginRelease) -> Resul
 }
 
 #[cfg(unix)]
-fn export_package(package: &VerifiedPluginRelease) -> Result<TempDir> {
+pub(super) fn export_package(package: &VerifiedPluginRelease) -> Result<TempDir> {
     use std::os::unix::fs::PermissionsExt;
 
     let directory = tempfile::Builder::new()
@@ -252,7 +257,7 @@ fn export_package(package: &VerifiedPluginRelease) -> Result<TempDir> {
 }
 
 #[cfg(not(unix))]
-fn export_package(_package: &VerifiedPluginRelease) -> Result<TempDir> {
+pub(super) fn export_package(_package: &VerifiedPluginRelease) -> Result<TempDir> {
     Err("Verified Registry export is unavailable on this platform".into())
 }
 
@@ -332,7 +337,7 @@ fn install_with_capabilities<'a>(
     }
 }
 
-fn install_qualified(
+pub(super) fn install_qualified(
     runner: &mut impl NativeRunner,
     capability: Capability,
     release: &Release,
@@ -436,7 +441,7 @@ pub(crate) fn check(
     check_qualified(runner, capability, installed, &package.content_digest)
 }
 
-fn qualified_operation(
+pub(super) fn qualified_operation(
     runner: &mut impl NativeRunner,
     agent: Agent,
     scope: Scope,
@@ -477,7 +482,7 @@ pub(crate) fn uninstall(
     })
 }
 
-fn uninstall_with_capabilities<'a>(
+pub(super) fn uninstall_with_capabilities<'a>(
     runner: &mut impl NativeRunner,
     agent: Agent,
     installed: &VerifiedInstallation,
