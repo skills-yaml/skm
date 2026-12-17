@@ -17,6 +17,10 @@ plugins:
       ref: main
 ";
 
+fn valid_plugin_manifest() -> String {
+    INVALID_PLUGIN_MANIFEST.replace("ref: main", "ref: plugin/workspace/toolkit/v1.2.3")
+}
+
 fn skm(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_skm"))
         .current_dir(home)
@@ -105,9 +109,7 @@ fn bootstrap_rejects_unknown_manifest_agent_before_writing_user_state() {
     let state = home.path().join(".skm");
     fs::create_dir(&state).unwrap();
     let manifest = state.join("skills.yaml");
-    let invalid = INVALID_PLUGIN_MANIFEST
-        .replace("ref: main", "ref: plugin/workspace/toolkit/v1.2.3")
-        .replace("agents: [codex]", "agents: [codex, typo]");
+    let invalid = valid_plugin_manifest().replace("agents: [codex]", "agents: [codex, typo]");
     fs::write(&manifest, &invalid).unwrap();
 
     let args = ["config", "show", "--global"];
@@ -132,11 +134,14 @@ fn bootstrap_rejects_unknown_manifest_agent_before_writing_user_state() {
 }
 
 #[test]
-fn config_set_rejects_unknown_plugin_fields_before_rewrite() {
-    let home = tempfile::tempdir().unwrap();
-    let manifest = home.path().join("skills.yaml");
-    let valid =
-        INVALID_PLUGIN_MANIFEST.replace("ref: main", "ref: plugin/workspace/toolkit/v1.2.3");
+fn config_set_and_startup_reject_unknown_plugin_fields() {
+    let project = tempfile::tempdir().unwrap();
+    let project_manifest = project.path().join("skills.yaml");
+    let global_home = tempfile::tempdir().unwrap();
+    let state = global_home.path().join(".skm");
+    fs::create_dir(&state).unwrap();
+    let global_manifest = state.join("skills.yaml");
+    let valid = format!("{}publisher_policy: [keep]\n", valid_plugin_manifest());
     for (field, invalid) in [
         (
             "agent",
@@ -147,15 +152,38 @@ fn config_set_rejects_unknown_plugin_fields_before_rewrite() {
             valid.replace("    source:", "    source:\n      agents: [claude]"),
         ),
     ] {
-        fs::write(&manifest, &invalid).unwrap();
-
-        let result = skm(home.path(), &["config", "set", "name", "edited"]);
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "{field}");
-        assert!(
-            stderr.contains(&format!("unknown field `{field}`")),
-            "{stderr}"
-        );
-        assert_eq!(fs::read_to_string(&manifest).unwrap(), invalid);
+        for (root, manifest, args) in [
+            (
+                project.path(),
+                &project_manifest,
+                &["config", "set", "name", "edited"][..],
+            ),
+            (
+                global_home.path(),
+                &global_manifest,
+                &["config", "show", "--global"][..],
+            ),
+        ] {
+            fs::write(manifest, &invalid).unwrap();
+            let result = skm(root, args);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(!result.status.success(), "{args:?} accepted {field}");
+            assert!(
+                stderr.contains(&format!("unknown field `{field}`")),
+                "{args:?}: {stderr}"
+            );
+            assert_eq!(fs::read_to_string(manifest).unwrap(), invalid);
+        }
+        assert!(!state.join("config.yaml").exists());
+        assert!(!state.join("cache").exists());
     }
+
+    fs::write(&global_manifest, &valid).unwrap();
+    let result = skm(global_home.path(), &["config", "show", "--global"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_to_string(global_manifest).unwrap(), valid);
 }
