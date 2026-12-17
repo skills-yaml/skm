@@ -583,7 +583,6 @@ fn uninstall(
         runner,
         capability.agent,
         &evidence.installation,
-        true,
         &[capability],
         || Ok(evidence.digest.as_str()),
     )
@@ -615,7 +614,6 @@ fn install_verified(
         &expected.release,
         &package.content_digest,
         path.as_deref(),
-        None,
     )?
     .ok_or(adapters::TERMINAL_REQUIRED)?;
     Ok(installed == *expected)
@@ -2424,7 +2422,6 @@ plugins:
                     capability,
                     &previous.installation.release,
                     &previous.digest,
-                    None,
                     None,
                 )?;
                 assert_eq!(installation, Some(previous.installation.clone()));

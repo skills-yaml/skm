@@ -252,8 +252,6 @@ pub(crate) fn require_no_journal(root: &Path) -> Result<()> {
     Ok(())
 }
 
-// Consumed by T6 plugin engine
-#[allow(dead_code)]
 pub(crate) fn write_journal(root: &Path, journal: &RecoveryJournal) -> Result<()> {
     require_no_journal(root)?;
     atomic_write(
@@ -264,8 +262,6 @@ pub(crate) fn write_journal(root: &Path, journal: &RecoveryJournal) -> Result<()
     )
 }
 
-// Consumed by T6 plugin engine
-#[allow(dead_code)]
 pub(crate) fn clear_journal(root: &Path) -> Result<()> {
     if read_journal(root)?.is_some() {
         fs::remove_file(root.join(JOURNAL))?;
@@ -274,8 +270,6 @@ pub(crate) fn clear_journal(root: &Path) -> Result<()> {
     Ok(())
 }
 
-// Consumed by T6 plugin engine
-#[allow(dead_code)]
 pub(crate) fn write_lock(
     root: &Path,
     expected: Option<&[u8]>,

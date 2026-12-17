@@ -1,4 +1,4 @@
-use super::lock::{AgentState, Ownership, Release, Scope, Status, VerifiedInstallation};
+use super::lock::{Ownership, Release, Scope, Status, VerifiedInstallation};
 use super::runner::{validate_identifier, Invocation, NativeRunner};
 use crate::config::valid_plugin_version;
 use crate::registry::plugin::VerifiedPluginRelease;
@@ -31,7 +31,6 @@ impl Agent {
         }
     }
 
-    #[allow(dead_code, reason = "T6 resolves the trusted native executable")]
     pub(crate) fn binary(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -261,106 +260,20 @@ pub(super) fn export_package(_package: &VerifiedPluginRelease) -> Result<TempDir
     Err("Verified Registry export is unavailable on this platform".into())
 }
 
-/// The caller supplies the trusted runner and serializes access to the native destination.
-#[allow(dead_code, reason = "T6 integrates native install transactions")]
-pub(crate) fn install(
-    runner: &mut impl NativeRunner,
-    agent: Agent,
-    scope: Scope,
-    release: &Release,
-    package: &VerifiedPluginRelease,
-    previous: Option<&VerifiedInstallation>,
-) -> AgentState {
-    install_with_capabilities(
-        runner,
-        agent,
-        scope,
-        release,
-        previous,
-        QUALIFIED,
-        |route| {
-            validate_package(release, package)?;
-            let export = (route == Route::Directory)
-                .then(|| export_package(package))
-                .transpose()?;
-            Ok((&package.content_digest, export))
-        },
-    )
-}
-
-fn install_with_capabilities<'a>(
-    runner: &mut impl NativeRunner,
-    agent: Agent,
-    scope: Scope,
-    release: &Release,
-    previous: Option<&VerifiedInstallation>,
-    capabilities: &[Capability],
-    prepare_package: impl FnOnce(Route) -> Result<(&'a str, Option<TempDir>)>,
-) -> AgentState {
-    let mut verified = previous.cloned();
-    let (status, reason) = if let Some((status, reason)) = agent.scope_decision(scope) {
-        (status, reason.to_owned())
-    } else {
-        let result = (|| {
-            let version = probe(runner, agent)?;
-            let capability = qualify(agent, &version, scope, capabilities)?;
-            let (digest, directory) = prepare_package(capability.route)?;
-            let exported = directory
-                .as_ref()
-                .map(|directory| directory.path().join("package"));
-            install_qualified(
-                runner,
-                capability,
-                release,
-                digest,
-                exported.as_deref(),
-                previous,
-            )
-        })();
-        match result {
-            Ok(Some(installation)) => {
-                verified = Some(installation);
-                (Status::Installed, String::new())
-            }
-            Ok(None) => (Status::ManualActionRequired, TERMINAL_REQUIRED.into()),
-            Err(error) => (Status::Failed, error.to_string()),
-        }
-    };
-    AgentState {
-        requested_scope: scope,
-        actual_scope: verified.as_ref().map(|record| record.actual_scope),
-        native_id: verified.as_ref().map(|record| record.native_id.clone()),
-        ownership: verified.as_ref().map(|record| record.ownership),
-        verified,
-        status,
-        reason,
-    }
-}
-
 pub(super) fn install_qualified(
     runner: &mut impl NativeRunner,
     capability: Capability,
     release: &Release,
     digest: &str,
     exported: Option<&Path>,
-    previous: Option<&VerifiedInstallation>,
 ) -> Result<Option<VerifiedInstallation>> {
     let scope = capability.scope;
     let id = native_id(capability, release)?;
     let existing = read_native(runner, capability, release)?;
-    if previous.is_some_and(|record| record.release != *release) {
-        return Err(if capability.can_restore {
-            "Native repin requires transaction preflight and fresh verification of the previous release"
-        } else {
-            "Native repin requires qualified restoration support"
-        }.into());
-    }
 
     let ownership = if let Some(native) = existing {
         verify_native(&native, release, scope, digest)?;
-        previous
-            .filter(|record| record.actual_scope == scope && record.native_id == id)
-            .map_or(Ownership::External, |record| record.ownership)
+        Ownership::External
     } else {
         if capability.requires_terminal && !runner.is_terminal() {
             return Ok(None);
@@ -429,7 +342,6 @@ fn install_native(
     Ok(())
 }
 
-#[allow(dead_code, reason = "T6 consumes native check and recovery operations")]
 pub(crate) fn check(
     runner: &mut impl NativeRunner,
     agent: Agent,
@@ -467,30 +379,14 @@ fn check_qualified(
     verify_native(&native, release, installed.actual_scope, digest)
 }
 
-/// Remove only a verified installation with an exclusive SKM owner, including during rollback.
-#[allow(dead_code, reason = "T6 consumes native check and recovery operations")]
-pub(crate) fn uninstall(
-    runner: &mut impl NativeRunner,
-    agent: Agent,
-    installed: &VerifiedInstallation,
-    package: &VerifiedPluginRelease,
-    last_owner: bool,
-) -> Result<()> {
-    uninstall_with_capabilities(runner, agent, installed, last_owner, QUALIFIED, || {
-        validate_package(&installed.release, package)?;
-        Ok(&package.content_digest)
-    })
-}
-
 pub(super) fn uninstall_with_capabilities<'a>(
     runner: &mut impl NativeRunner,
     agent: Agent,
     installed: &VerifiedInstallation,
-    last_owner: bool,
     capabilities: &[Capability],
     digest: impl FnOnce() -> Result<&'a str>,
 ) -> Result<()> {
-    if installed.ownership != Ownership::SkmOwned || !last_owner {
+    if installed.ownership != Ownership::SkmOwned {
         return Err("Native uninstall requires exclusive verified SKM ownership".into());
     }
     let capability = qualified_operation(runner, agent, installed.actual_scope, capabilities)?;
@@ -523,15 +419,6 @@ pub(super) fn uninstall_with_capabilities<'a>(
         return Err("Native plugin is still present after removal".into());
     }
     Ok(())
-}
-
-#[allow(
-    dead_code,
-    reason = "T6 checks restoration capability before repinning"
-)]
-pub(crate) fn can_restore(runner: &mut impl NativeRunner, agent: Agent, scope: Scope) -> bool {
-    qualified_operation(runner, agent, scope, QUALIFIED)
-        .is_ok_and(|capability| capability.can_restore)
 }
 
 #[cfg(test)]
@@ -675,23 +562,6 @@ mod tests {
         }
     }
 
-    fn attempt(
-        runner: &mut FakeRunner,
-        cap: Capability,
-        release: &Release,
-        previous: Option<&VerifiedInstallation>,
-    ) -> AgentState {
-        install_with_capabilities(
-            runner,
-            cap.agent,
-            cap.scope,
-            release,
-            previous,
-            &[cap],
-            |_| Ok((DIGEST, None)),
-        )
-    }
-
     fn assert_calls(runner: &FakeRunner, expected: &[Call<'_>]) {
         assert_eq!(runner.calls.len(), expected.len(), "{:?}", runner.calls);
         for ((args, invocation), (expected_args, expected_invocation)) in
@@ -733,7 +603,6 @@ mod tests {
 
     #[test]
     fn scope_matrix_covers_all_agents() {
-        let release = release("2.0.0", SHA);
         for (name, binary, agent) in [
             ("claude", "claude", Agent::Claude),
             ("codex", "codex", Agent::Codex),
@@ -745,44 +614,21 @@ mod tests {
             assert_eq!(Agent::parse(name).unwrap(), agent);
             assert_eq!(agent.binary(), binary);
             for scope in [Scope::Project, Scope::User] {
-                let expected = match (agent, scope) {
-                    (Agent::Claude, _) => Status::Failed,
-                    (_, Scope::Project) => Status::RequiresGlobal,
-                    (Agent::Cursor, Scope::User) => Status::ManualActionRequired,
-                    _ => Status::Failed,
-                };
-                let mut runner = if expected == Status::Failed {
-                    runner([output(version(agent), true)])
-                } else {
-                    FakeRunner::default()
-                };
-                let state = install_with_capabilities(
-                    &mut runner,
-                    agent,
-                    scope,
-                    &release,
-                    None,
-                    QUALIFIED,
-                    |_| panic!("scope and qualification must precede package access"),
-                );
-                assert_eq!(state.status, expected, "{agent:?} {scope:?}");
-                assert_eq!(state.requested_scope, scope);
-                assert!(state.verified.is_none());
-                match expected {
-                    Status::Failed => {
-                        assert!(state.reason.contains("awaiting qualification"));
-                        assert_calls(&runner, &[VERSION]);
+                let decision = agent.scope_decision(scope);
+                match (agent, scope) {
+                    (Agent::Claude, _) => assert_eq!(decision, None),
+                    (_, Scope::Project) => {
+                        let (status, reason) = decision.unwrap();
+                        assert_eq!(status, Status::RequiresGlobal);
+                        assert!(reason.contains("skm install --global"));
                     }
-                    Status::RequiresGlobal => {
-                        assert!(state.reason.contains("skm install --global"));
-                        assert_calls(&runner, &[]);
+                    (Agent::Cursor, Scope::User) => {
+                        let (status, reason) = decision.unwrap();
+                        assert_eq!(status, Status::ManualActionRequired);
+                        assert!(reason.contains("Cursor's in-app plugin interface"));
+                        assert!(reason.contains("exact declared release"));
                     }
-                    Status::ManualActionRequired => {
-                        assert!(state.reason.contains("Cursor's in-app plugin interface"));
-                        assert!(state.reason.contains("exact declared release"));
-                        assert_calls(&runner, &[]);
-                    }
-                    Status::Installed => unreachable!(),
+                    _ => assert_eq!(decision, None),
                 }
             }
         }
@@ -871,8 +717,8 @@ mod tests {
                     ),
                     _ => unreachable!(),
                 };
-            let mut replies = vec![output(version(cap.agent), true), listing(cap, vec![])];
-            let mut calls = vec![VERSION, read];
+            let mut replies = vec![listing(cap, vec![])];
+            let mut calls = vec![read];
             if let Some(register) = register {
                 replies.push(output("", true));
                 calls.push((register, Interactive));
@@ -880,21 +726,11 @@ mod tests {
             replies.extend([output("", true), listing(cap, vec![native(cap, &release)])]);
             calls.extend([(install, Interactive), read]);
             let mut fake = runner(replies);
-            let state = install_with_capabilities(
-                &mut fake,
-                cap.agent,
-                cap.scope,
-                &release,
-                None,
-                &[cap],
-                |_| Ok((DIGEST, directory)),
-            );
-            assert_eq!(state.status, Status::Installed, "{cap:?}: {}", state.reason);
-            assert_eq!(state.verified, Some(owned(cap, &release)));
+            let installed = install_qualified(&mut fake, cap, &release, DIGEST, export.as_deref())
+                .unwrap()
+                .unwrap();
+            assert_eq!(installed, owned(cap, &release));
             assert_calls(&fake, &calls);
-            if let Some(export) = export {
-                assert!(!export.exists());
-            }
 
             let mut fake = runner([
                 output(version(cap.agent), true),
@@ -902,22 +738,14 @@ mod tests {
                 output("", true),
                 listing(cap, vec![]),
             ]);
-            uninstall_with_capabilities(
-                &mut fake,
-                cap.agent,
-                &state.verified.unwrap(),
-                true,
-                &[cap],
-                || Ok(DIGEST),
-            )
-            .unwrap();
+            uninstall_with_capabilities(&mut fake, cap.agent, &installed, &[cap], || Ok(DIGEST))
+                .unwrap();
             assert_calls(&fake, &[VERSION, read, (remove, Interactive), read]);
         }
     }
 
     #[test]
     fn wrong_product_or_invalid_probe_stops_before_readback() {
-        let release = release("2.0.0", SHA);
         for bytes in [
             b"Grok 1.2.3".as_slice(),
             b"Not Claude Code 1.2.3",
@@ -929,9 +757,8 @@ mod tests {
             b"Claude Code 1.2.4",
         ] {
             let mut fake = runner([output(bytes, true)]);
-            assert_eq!(
-                attempt(&mut fake, CLAUDE, &release, None).status,
-                Status::Failed
+            assert!(
+                qualified_operation(&mut fake, Agent::Claude, Scope::Project, &[CLAUDE]).is_err()
             );
             assert_calls(&fake, &[VERSION]);
         }
@@ -948,73 +775,39 @@ mod tests {
                     "sha" => release.resolved_sha = invalid.into(),
                     _ => unreachable!(),
                 }
-                let mut fake = runner([output(version(Agent::Claude), true)]);
-                assert_eq!(
-                    attempt(&mut fake, CLAUDE, &release, None).status,
-                    Status::Failed
-                );
-                assert_calls(&fake, &[VERSION]);
+                let mut fake = FakeRunner::default();
+                assert!(install_qualified(&mut fake, CLAUDE, &release, DIGEST, None).is_err());
+                assert_calls(&fake, &[]);
             }
         }
     }
 
     #[test]
-    fn terminal_is_required_only_for_mutation_and_mixed_results_remain_distinct() {
+    fn terminal_is_required_only_for_mutation() {
         let release = release("2.0.0", SHA);
-        let replies = [
-            output(version(Agent::Claude), true),
-            listing(CLAUDE, vec![native(CLAUDE, &release)]),
-        ];
-        let mut existing = runner(replies);
+        let mut existing = runner([listing(CLAUDE, vec![native(CLAUDE, &release)])]);
         existing.terminal = false;
-        let installed = attempt(&mut existing, CLAUDE, &release, None);
-        assert_eq!(installed.ownership, Some(Ownership::External));
-        assert_calls(&existing, &[VERSION, PLUGINS_JSON]);
-
-        let mut absent = runner([
-            output(version(Agent::Claude), true),
-            listing(CLAUDE, vec![]),
-        ]);
-        absent.terminal = false;
-        let manual = attempt(&mut absent, CLAUDE, &release, None);
-        assert!(manual.reason.contains("requires a terminal"));
-        assert!(manual.verified.is_none());
-        assert_calls(&absent, &[VERSION, PLUGINS_JSON]);
-
-        let mut invalid = runner([output("unrelated", true)]);
-        let failed = attempt(&mut invalid, CLAUDE, &release, None);
-        let mut global_only = FakeRunner::default();
-        let global = attempt(
-            &mut global_only,
-            Capability {
-                agent: Agent::Codex,
-                ..CLAUDE
-            },
-            &release,
-            None,
-        );
-        assert_calls(&invalid, &[VERSION]);
-        assert_calls(&global_only, &[]);
         assert_eq!(
-            [
-                installed.status,
-                manual.status,
-                failed.status,
-                global.status
-            ],
-            [
-                Status::Installed,
-                Status::ManualActionRequired,
-                Status::Failed,
-                Status::RequiresGlobal
-            ]
+            install_qualified(&mut existing, CLAUDE, &release, DIGEST, None).unwrap(),
+            Some(VerifiedInstallation {
+                ownership: Ownership::External,
+                ..owned(CLAUDE, &release)
+            })
         );
+        assert_calls(&existing, &[PLUGINS_JSON]);
+
+        let mut absent = runner([listing(CLAUDE, vec![])]);
+        absent.terminal = false;
+        assert_eq!(
+            install_qualified(&mut absent, CLAUDE, &release, DIGEST, None).unwrap(),
+            None
+        );
+        assert_calls(&absent, &[PLUGINS_JSON]);
     }
 
     #[test]
     fn declined_registration_and_install_stop_without_retry() {
         let release = release("2.0.0", SHA);
-        let previous = owned(CLAUDE, &release);
         let pinned = format!("skills-yaml/registry#{SHA}");
         let register = (
             &[
@@ -1028,20 +821,14 @@ mod tests {
             Interactive,
         );
         for declined_registration in [true, false] {
-            let mut replies = vec![
-                output(version(Agent::Claude), true),
-                listing(CLAUDE, vec![]),
-                output("", !declined_registration),
-            ];
-            let mut calls = vec![VERSION, PLUGINS_JSON, register];
+            let mut replies = vec![listing(CLAUDE, vec![]), output("", !declined_registration)];
+            let mut calls = vec![PLUGINS_JSON, register];
             if !declined_registration {
                 replies.push(output("", false));
                 calls.push(CLAUDE_INSTALL);
             }
             let mut fake = runner(replies);
-            let state = attempt(&mut fake, CLAUDE, &release, Some(&previous));
-            assert_eq!(state.status, Status::Failed);
-            assert_eq!(state.verified.as_ref(), Some(&previous));
+            assert!(install_qualified(&mut fake, CLAUDE, &release, DIGEST, None).is_err());
             assert_calls(&fake, &calls);
         }
     }
@@ -1104,8 +891,8 @@ mod tests {
         let mut drifted = native(CLAUDE, &release);
         drifted["revision"] = json!(OTHER_SHA);
         for after_install in [false, true] {
-            let mut replies = vec![output(version(Agent::Claude), true)];
-            let mut calls = vec![VERSION, PLUGINS_JSON];
+            let mut replies = Vec::new();
+            let mut calls = vec![PLUGINS_JSON];
             let pinned = format!("skills-yaml/registry#{SHA}");
             let register: &[&str] = &[
                 "plugin",
@@ -1121,66 +908,29 @@ mod tests {
             }
             replies.push(listing(CLAUDE, vec![drifted.clone()]));
             let mut fake = runner(replies);
-            let state = attempt(&mut fake, CLAUDE, &release, None);
-            assert_eq!(state.status, Status::Failed);
-            assert!(state.verified.is_none());
+            assert!(install_qualified(&mut fake, CLAUDE, &release, DIGEST, None).is_err());
             assert_calls(&fake, &calls);
         }
     }
 
     #[test]
-    fn matching_install_preserves_ownership_and_failed_repin_preserves_evidence() {
-        let prior = release("2.0.0", SHA);
-        let repin = release("2.1.0", OTHER_SHA);
-        for ownership in [Ownership::SkmOwned, Ownership::External] {
-            let previous = VerifiedInstallation {
-                ownership,
-                ..owned(CLAUDE, &prior)
-            };
-            for requested in [&prior, &repin] {
-                let mut fake = runner([
-                    output(version(Agent::Claude), true),
-                    listing(CLAUDE, vec![native(CLAUDE, &prior)]),
-                ]);
-                let state = attempt(&mut fake, CLAUDE, requested, Some(&previous));
-                if requested == &prior {
-                    assert_eq!(state.status, Status::Installed);
-                } else {
-                    assert_eq!(state.status, Status::Failed);
-                    assert!(state.reason.contains("qualified restoration support"));
-                }
-                assert_eq!(state.verified.as_ref(), Some(&previous));
-                assert_eq!(state.ownership, Some(ownership));
-                assert_eq!(state.actual_scope, Some(Scope::Project));
-                assert_eq!(state.native_id.as_deref(), Some("toolkit@registry"));
-                assert_calls(&fake, &[VERSION, PLUGINS_JSON]);
-            }
-        }
-        let mut fake = runner([output(version(Agent::Claude), true)]);
-        assert!(!can_restore(&mut fake, Agent::Claude, Scope::Project));
-        assert_calls(&fake, &[VERSION]);
-    }
-
-    #[test]
-    fn uninstall_requires_exclusive_ownership_current_evidence_and_terminal() {
+    fn uninstall_requires_skm_ownership_current_evidence_and_terminal() {
         let release = release("2.0.0", SHA);
-        for (ownership, last_owner) in [(Ownership::External, true), (Ownership::SkmOwned, false)] {
-            let installed = VerifiedInstallation {
-                ownership,
-                ..owned(CLAUDE, &release)
-            };
-            let mut fake = FakeRunner::default();
-            assert!(uninstall_with_capabilities(
-                &mut fake,
-                Agent::Claude,
-                &installed,
-                last_owner,
-                &[CLAUDE],
-                || Ok(DIGEST)
-            )
-            .is_err());
-            assert_calls(&fake, &[]);
-        }
+        let installed = VerifiedInstallation {
+            ownership: Ownership::External,
+            ..owned(CLAUDE, &release)
+        };
+        let mut fake = FakeRunner::default();
+        assert!(uninstall_with_capabilities(
+            &mut fake,
+            Agent::Claude,
+            &installed,
+            &[CLAUDE],
+            || Ok(DIGEST)
+        )
+        .is_err());
+        assert_calls(&fake, &[]);
+
         for drift in [false, true] {
             let installed = owned(CLAUDE, &release);
             let mut entry = native(CLAUDE, &release);
@@ -1196,7 +946,6 @@ mod tests {
                 &mut fake,
                 Agent::Claude,
                 &installed,
-                true,
                 &[CLAUDE],
                 || Ok(DIGEST)
             )
@@ -1226,7 +975,6 @@ mod tests {
                 &mut fake,
                 Agent::Claude,
                 &installed,
-                true,
                 &[CLAUDE],
                 || Ok(DIGEST)
             )

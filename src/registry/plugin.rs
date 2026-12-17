@@ -51,10 +51,6 @@ pub(crate) struct VerifiedPluginRelease {
 
 #[cfg(unix)]
 impl VerifiedPluginRelease {
-    #[allow(
-        dead_code,
-        reason = "the installer integration consumes the verified export"
-    )]
     pub(crate) fn export_to(&self, destination: &Path) -> Result<()> {
         fs::DirBuilder::new().mode(0o700).create(destination)?;
         let result = (|| {
