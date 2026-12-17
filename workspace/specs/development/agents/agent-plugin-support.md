@@ -281,6 +281,47 @@ Final verification follows the pinned SDLC in
 5. Add delivery selection and link migration, plus remove, clean and recovery (A5, A8, A11, A12).
 6. Update the README, and record native-CLI evidence per agent.
 
+## Native CLI Qualification Evidence
+
+Qualification snapshot for SKM 0.11.0 development on Linux x86_64,
+2026-12-17. All six executables were discoverable by read-only inspection.
+Executable trust prerequisites were unmet, so native probes stopped before
+execution and no automatic route qualified under Development Decisions 1–2.
+
+| Agent | Candidate route | Project scope | Observed executable evidence | Qualification result |
+| --- | --- | --- | --- | --- |
+| Claude | Pinned marketplace | Candidate project-local registration and installation | `~/.local/bin/claude` symlink to version directory `2.1.351`, with a user-owned target of mode `0755` | User and project routes unqualified |
+| Codex | Pinned marketplace | `requires-global` | `/usr/local/bin/codex` npm launcher resolving to `/usr/local/lib/node_modules/@openai/codex/bin/codex.js`, root-owned (`0:0`) with target mode `0755` | User route unqualified |
+| Gemini CLI | Verified directory | `requires-global` | `/usr/local/bin/gemini` npm launcher resolving to `/usr/local/lib/node_modules/@google/gemini-cli/bundle/gemini.js`, root-owned (`0:0`) with target mode `0755` | User route unqualified |
+| Antigravity | Verified directory or pinned marketplace | `requires-global` | `~/.local/bin/agy`, a user-owned executable of mode `0755` | User routes unqualified |
+| Copilot | Pinned marketplace | `requires-global` | `/usr/local/bin/copilot` npm launcher resolving to `/usr/local/lib/node_modules/@github/copilot/npm-loader.js`, root-owned (`0:0`) with target mode `0755` | User route unqualified |
+| Cursor | Manual in-app installation | `requires-global` | `~/.local/bin/cursor-agent` symlink to version directory `2026.12.15-99da7c2`, with a user-owned target of mode `0755` | User scope remains manual |
+
+### Trust and coverage gaps
+
+- Claude, Antigravity and Cursor were outside the system search locations
+  (`/usr/bin`, `/bin`, `/usr/local/bin`) and lacked an externally approved
+  executable path and SHA-256 digest. The root-owned Codex, Gemini CLI and
+  Copilot launchers also lacked an externally approved SHA-256 provenance digest.
+- The version-directory names came from filesystem inspection. Native
+  `--version` probes, product identity and CLI versions remain unverified.
+- The snapshot established no published qualifying Registry plugin release.
+- No native registration, installation, readback or rollback was attempted.
+  Real user and project agent state was left untouched.
+- Marketplace tag/SHA registration, exact relative version-directory
+  resolution and verified-directory consumption remain unproven.
+- Scope isolation, release-bound readback, same-version revision drift
+  detection, consent handling and rollback remain unverified for all
+  candidate automatic routes.
+- `QUALIFIED` remains empty. A3 and A6 still require isolated native evidence
+  beyond fake-runner coverage.
+
+Repeat qualification when trusted executables and a permitted Registry
+release are available. Record the exact CLI version, platform trust
+source, scope, invocation arguments, release tag/SHA and directory,
+readback evidence, isolation results and verified rollback operations
+before enabling any route.
+
 ## Version Impact
 
 | Component | Impact | Release | Rationale |
@@ -291,8 +332,11 @@ Final verification follows the pinned SDLC in
 
 Status: pending
 
-Rationale: Native capabilities and the final delivery contract are still
-unverified. Reconcile project memory when delivery evidence is available.
+Rationale: Isolated native qualification remains unresolved. The inspected
+host provided no trusted executable route, and release-bound native
+readback and rollback remain unverified. Development Decisions 1–2 retain
+the fail-closed policy. Reconcile durable project memory when the final
+delivery contract and qualification evidence are available.
 
 ## Development Decisions
 
