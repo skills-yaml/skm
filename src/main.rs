@@ -6,6 +6,7 @@ mod confirmation;
 mod dev;
 mod installer;
 mod linker;
+mod plugin;
 mod registry;
 mod remover;
 mod search;
@@ -693,19 +694,22 @@ fn main() {
             Commands::Clean(CleanCommands::Reset { cache: true, .. })
                 | Commands::Clean(CleanCommands::Reset { all: true, .. })
         );
+    let install = matches!(&cli.command, Commands::Install { .. });
     if !read_only_startup && !recovery {
         if let Err(error) = preflight_startup_locks(&cli.command) {
             eprintln!("Error: {error}");
             std::process::exit(1);
         }
-        if let Err(e) = ensure_global_env() {
-            eprintln!("Error: cannot initialize SKM user state: {e}");
-            std::process::exit(1);
+        if !install {
+            if let Err(e) = ensure_global_env() {
+                eprintln!("Error: cannot initialize SKM user state: {e}");
+                std::process::exit(1);
+            }
         }
     }
 
     // Managed releases check their own channel in the background of normal commands.
-    if !read_only_startup {
+    if !read_only_startup && !install {
         updater::maybe_print_startup_notice();
     }
 
@@ -897,7 +901,17 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             json,
             yes,
         } => {
-            let scope = ManifestScope::select(global, &current_dir)?;
+            let apply = !dry_run && !json;
+            let mut scope = ManifestScope::select(global, &current_dir)?;
+            let bootstrap_missing_manifest = apply
+                && matches!(std::fs::symlink_metadata(&scope.path), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+            if bootstrap_missing_manifest {
+                ensure_global_env()
+                    .map_err(|error| format!("cannot initialize SKM user state: {error}"))?;
+                if global {
+                    scope = ManifestScope::select(global, &current_dir)?;
+                }
+            }
             // Parse the same bytes that the installer later checks for staleness.
             load_config_for_scope(&scope.path, global)?;
             let manifest = std::fs::read(&scope.path)?;
@@ -905,6 +919,16 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             validate_config(&config)?;
             validate_manifest_scope(&config, global)?;
             installer::preflight_delivery_lock(&config, &scope.root)?;
+            if !config.plugins.is_empty() {
+                return plugin::report_install_preflight(&config, global, json);
+            }
+            if apply {
+                if !bootstrap_missing_manifest {
+                    ensure_global_env()
+                        .map_err(|error| format!("cannot initialize SKM user state: {error}"))?;
+                }
+                updater::maybe_print_startup_notice();
+            }
 
             if config.toolkit.is_none() && !config.skills.is_empty() {
                 linker::require_skill_targets(&config.agents, &scope.root, global)?;
@@ -912,7 +936,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
 
             if config.skills.iter().any(|skill| skill.path.is_none()) {
                 validate_effective_registry_caches(&config, &scope.root)?;
-                if !dry_run && !json {
+                if apply {
                     ensure_registries_cached(&config, &scope.root)?;
                 }
             }
@@ -941,7 +965,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                     Some((manifest.clone(), manifest)),
                 )?;
                 plan.print(json)?;
-                if !dry_run && !json {
+                if apply {
                     plan.apply()?;
                     eprintln!("Successfully installed all skills.");
                 }
