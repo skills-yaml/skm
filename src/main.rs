@@ -903,13 +903,14 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let apply = !dry_run && !json;
             let mut scope = ManifestScope::select(global, &current_dir)?;
-            let bootstrap_missing_global = apply
-                && global
+            let bootstrap_missing_manifest = apply
                 && matches!(std::fs::symlink_metadata(&scope.path), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
-            if bootstrap_missing_global {
+            if bootstrap_missing_manifest {
                 ensure_global_env()
                     .map_err(|error| format!("cannot initialize SKM user state: {error}"))?;
-                scope = ManifestScope::select(global, &current_dir)?;
+                if global {
+                    scope = ManifestScope::select(global, &current_dir)?;
+                }
             }
             // Parse the same bytes that the installer later checks for staleness.
             load_config_for_scope(&scope.path, global)?;
@@ -922,7 +923,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                 return plugin::report_install_preflight(&config, global, json);
             }
             if apply {
-                if !bootstrap_missing_global {
+                if !bootstrap_missing_manifest {
                     ensure_global_env()
                         .map_err(|error| format!("cannot initialize SKM user state: {error}"))?;
                 }

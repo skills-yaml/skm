@@ -269,3 +269,50 @@ fn validates_the_selected_lock_before_reporting_scope_results() {
         }
     }
 }
+
+#[test]
+fn missing_project_manifest_bootstraps_only_during_an_actual_install() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let project = root.path().join("project");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&project).unwrap();
+    let user_state = home.join(".skm");
+    let install = |mode: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_skm"))
+            .current_dir(&project)
+            .env_clear()
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg-config"))
+            .env("XDG_CACHE_HOME", home.join("xdg-cache"))
+            .env("SKM_NO_UPDATE_CHECK", "1")
+            .args(["install", mode])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{mode}: {output:?}");
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim_end(),
+            "Error: skills.yaml file not found. Run 'skm init' to create one."
+        );
+        assert_eq!(fs::read_dir(&project).unwrap().count(), 0);
+    };
+
+    for mode in ["--dry-run", "--json"] {
+        install(mode);
+        assert!(!user_state.exists());
+    }
+
+    install("--yes");
+    assert!(user_state.join("config.yaml").is_file());
+    assert!(user_state.join("cache/registries").is_dir());
+    assert_eq!(
+        fs::read(user_state.join("skills.yaml")).unwrap(),
+        b"name: Global skills\nagents: []\nskills: []\n"
+    );
+    assert!(!user_state.join("skills.lock.yaml").exists());
+    assert!(!home.join(".agents").exists());
+    let before = snapshot(&home);
+    install("--yes");
+    assert_eq!(snapshot(&home), before);
+}
