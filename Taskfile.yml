@@ -96,14 +96,22 @@ tasks:
       - cargo test --test command_contract -- --test-threads=1
 
   test:plugins:
-    desc: Test plugin manifest, lock, and scope contracts
+    desc: Test plugin manifests, delivery, recovery, and CLI integration
     cmds:
       - cargo test --bin skm config::tests::plugin -- --test-threads=1
+      - cargo test --bin skm registry::plugin::tests -- --test-threads=1
+      - cargo test --bin skm plugin::lock::tests -- --test-threads=1
+      - cargo test --bin skm plugin::adapters::tests -- --test-threads=1
+      - cargo test --bin skm plugin::delivery::tests -- --test-threads=1
+      - cargo test --bin skm plugin::engine::tests -- --test-threads=1
+      - cargo test --bin skm toolkit::tests::plugin_lock_guard -- --test-threads=1
       - cargo test --test plugin_manifest -- --test-threads=1
       - cargo test --test plugin_lock_guard -- --test-threads=1
-      - cargo test --bin skm toolkit::tests::plugin_lock_guard -- --test-threads=1
+      - cargo test --test plugin_lock_schema2 -- --test-threads=1
+      - cargo test --test plugin_runner_security -- --test-threads=1
       - cargo test --test plugin_scope_preflight -- --test-threads=1
       - cargo test --test plugin_compatibility -- --test-threads=1
+      - cargo test --test plugin_cli -- --test-threads=1
 
   test:toolkit:
     desc: Test toolkit installation, lockfile ownership, and adapter contracts

@@ -172,6 +172,7 @@ fn reports_each_supported_agent_in_both_scopes_without_mutating_or_executing() {
         }
         let output = fixture.incomplete_install(global, "--json");
         let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["pending_recovery"], false);
         let plugins = json["plugins"].as_array().unwrap();
         assert_eq!(plugins.len(), AGENTS.len());
         for ((target, agent), status) in plugins.iter().zip(AGENTS).zip(statuses) {

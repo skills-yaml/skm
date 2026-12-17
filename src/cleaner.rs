@@ -3,7 +3,7 @@ use crate::config_manager::{get_base_config_path, get_cache_dir, BaseConfig};
 use crate::dev::DevConfig;
 use crate::linker;
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,6 +40,38 @@ struct ResetItem {
     name: String,
     path: PathBuf,
     kind: ResetItemKind,
+}
+
+fn protected_plugin_paths(
+    root: &Path,
+    global: bool,
+    lock: Option<&[u8]>,
+) -> Result<BTreeSet<PathBuf>, Box<dyn std::error::Error>> {
+    let mut protected = BTreeMap::<PathBuf, BTreeSet<String>>::new();
+    for record in crate::installer::recorded_plugins(lock)? {
+        for (agent, state) in record.agents {
+            let Some(verified) = &state.verified else {
+                continue;
+            };
+            for path in
+                crate::plugin::skill_paths(root, global, &agent, &verified.release.provided_skills)?
+            {
+                protected.entry(path).or_default().insert(agent.clone());
+            }
+        }
+    }
+    for (path, agents) in &protected {
+        match fs::symlink_metadata(path) {
+            Ok(_) => eprintln!(
+                "[WARN] Unmanaged plugin collision at '{}' for agents [{}]. Preserved.",
+                path.display(),
+                agents.iter().cloned().collect::<Vec<_>>().join(", ")
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(protected.into_keys().collect())
 }
 
 /// Clean up broken and orphaned symlinks
@@ -104,6 +136,7 @@ pub fn clean_symlinks(
     for target_group in &target_groups {
         validate_cleanup_root(&scope_root, &target_group.path)?;
     }
+    let protected = protected_plugin_paths(&scope.root, global, previous_lock.as_deref())?;
     let mut symlinks_to_clean: Vec<SymlinkInfo> = Vec::new();
 
     for target_group in target_groups {
@@ -124,6 +157,7 @@ pub fn clean_symlinks(
             .follow_root_links(false)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|entry| !protected.contains(entry.path()))
             .filter_map(|e| e.ok())
         {
             let path = entry.path();
@@ -222,9 +256,7 @@ pub fn clean_symlinks(
         }
     }
 
-    if crate::installer::read_regular_optional(&scope.root.join(crate::installer::LOCKFILE_NAME))?
-        != previous_lock
-    {
+    if crate::installer::preflight_lock(&scope.root, None)? != previous_lock {
         return Err("skills.lock.yaml changed during cleanup; retry".into());
     }
     // Refuse changed parents or links before removing any candidate, and recheck
@@ -805,7 +837,7 @@ pub fn reset(
     let global_lock = if reset_symlinks {
         let scope = crate::ManifestScope::select(true, &current_dir)?;
         let previous = crate::installer::preflight_lock(&scope.root, None)?;
-        Some((scope.root.join(crate::installer::LOCKFILE_NAME), previous))
+        Some((scope.root, previous))
     } else {
         None
     };
@@ -858,6 +890,16 @@ pub fn reset(
     }
 
     if reset_symlinks {
+        let protected_global = protected_plugin_paths(
+            &current_dir,
+            true,
+            global_lock.as_ref().and_then(|(_, bytes)| bytes.as_deref()),
+        )?;
+        let protected_project = protected_plugin_paths(
+            &current_dir,
+            false,
+            project_lock.as_ref().and_then(|bytes| bytes.as_deref()),
+        )?;
         let agents = linker::SUPPORTED_AGENTS
             .iter()
             .map(|agent| (*agent).to_string())
@@ -867,6 +909,7 @@ pub fn reset(
                 &dirs::home_dir().ok_or("Cannot resolve home")?,
                 &target.path,
                 &format!("Global {}", target.agents.join(", ")),
+                &protected_global,
                 &mut items,
             )?;
         }
@@ -875,6 +918,7 @@ pub fn reset(
                 &current_dir,
                 &target.path,
                 &format!("Project {}", target.agents.join(", ")),
+                &protected_project,
                 &mut items,
             )?;
         }
@@ -918,13 +962,12 @@ pub fn reset(
     }
 
     if let Some(previous) = project_lock {
-        let path = current_dir.join(crate::installer::LOCKFILE_NAME);
-        if crate::installer::read_regular_optional(&path)? != previous {
+        if crate::installer::preflight_lock(&current_dir, None)? != previous {
             return Err("Project skills.lock.yaml changed during reset; retry".into());
         }
     }
-    if let Some((path, previous)) = global_lock {
-        if crate::installer::read_regular_optional(&path)? != previous {
+    if let Some((root, previous)) = global_lock {
+        if crate::installer::preflight_lock(&root, None)? != previous {
             return Err("Global skills.lock.yaml changed during reset; retry".into());
         }
     }
@@ -981,6 +1024,7 @@ fn collect_reset_symlinks(
     scope_root: &Path,
     root: &Path,
     label: &str,
+    protected: &BTreeSet<PathBuf>,
     items: &mut Vec<ResetItem>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !root.exists() && !root.is_symlink() {
@@ -994,6 +1038,8 @@ fn collect_reset_symlinks(
         .min_depth(1)
         .follow_root_links(false)
         .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| !protected.contains(entry.path()))
     {
         let entry = entry?;
         let metadata = fs::symlink_metadata(entry.path())?;
@@ -1391,7 +1437,7 @@ mod tests {
         linker::symlink_dir(external.path(), &root).unwrap();
         assert!(validate_cleanup_root(temp.path(), &root).is_err());
         let mut items = Vec::new();
-        collect_reset_symlinks(temp.path(), &root, "test", &mut items).unwrap();
+        collect_reset_symlinks(temp.path(), &root, "test", &BTreeSet::new(), &mut items).unwrap();
         assert!(items.is_empty());
         assert!(external.path().join("owned").is_symlink());
     }

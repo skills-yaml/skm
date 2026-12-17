@@ -203,10 +203,6 @@ pub fn check(config: &SkillsConfig, project_root: &Path) -> Result<(), Box<dyn s
                 .into(),
         );
     }
-    if !config.plugins.is_empty() {
-        load_previous_lock(project_root)?;
-        crate::installer::verify_plugin_lock_evidence(config)?;
-    }
     let resolved = build_plan(config, project_root)?;
     let previous = resolved
         .previous_lock
@@ -263,6 +259,9 @@ fn build_plan(
     config: &SkillsConfig,
     project_root: &Path,
 ) -> Result<ResolvedPlan, Box<dyn std::error::Error>> {
+    if !config.plugins.is_empty() {
+        return Err("Plugin delivery requires a skills-only manifest".into());
+    }
     if path_exists(&project_root.join(TRANSACTION_PATH)) {
         return Err("stale SKM transaction detected; no writes were attempted".into());
     }

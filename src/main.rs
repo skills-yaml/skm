@@ -119,10 +119,13 @@ enum Commands {
         #[arg(short, long, default_value_t = 50)]
         limit: usize,
     },
-    /// Remove a skill from skills.yaml and unlink it from agent directories
+    /// Remove a skill or plugin from skills.yaml
     Remove {
-        /// Name of the skill to remove
+        /// Skill name or namespaced plugin ID
         skill_name: String,
+        /// Remove a plugin declaration
+        #[arg(long, conflicts_with = "force")]
+        plugin: bool,
         /// Remove from global agent directories instead of project-local
         #[arg(short, long)]
         global: bool,
@@ -653,6 +656,9 @@ fn main() {
             | Commands::Add { dry_run: true, .. }
             | Commands::Add { json: true, .. }
             | Commands::Remove { dry_run: true, .. }
+            | Commands::Remove { plugin: true, .. }
+            | Commands::Check { .. }
+            | Commands::List { .. }
             | Commands::Cache(
                 CacheCommands::Prune { dry_run: true, .. }
                     | CacheCommands::Clear { dry_run: true, .. }
@@ -730,8 +736,6 @@ fn preflight_startup_locks(command: &Commands) -> Result<(), Box<dyn std::error:
         | Commands::Install { global, .. }
         | Commands::Add { global, .. }
         | Commands::Remove { global, .. }
-        | Commands::List { global }
-        | Commands::Check { global }
         | Commands::Skill(
             SkillCommands::Use { global, .. }
             | SkillCommands::Upgrade { global, .. }
@@ -756,7 +760,11 @@ fn preflight_startup_locks(command: &Commands) -> Result<(), Box<dyn std::error:
     let current_dir = env::current_dir()?;
     for &global in scopes {
         let scope = ManifestScope::select(global, &current_dir)?;
-        installer::preflight_lock(&scope.root, None)?;
+        if matches!(command, Commands::Install { .. }) {
+            installer::preflight_lock_envelope(&scope.root, None)?;
+        } else {
+            installer::preflight_lock(&scope.root, None)?;
+        }
     }
     Ok(())
 }
@@ -906,6 +914,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let bootstrap_missing_manifest = apply
                 && matches!(std::fs::symlink_metadata(&scope.path), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
             if bootstrap_missing_manifest {
+                plugin::lock::require_no_journal(&scope.root)?;
                 ensure_global_env()
                     .map_err(|error| format!("cannot initialize SKM user state: {error}"))?;
                 if global {
@@ -918,9 +927,9 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let config: SkillsConfig = serde_yaml::from_slice(&manifest)?;
             validate_config(&config)?;
             validate_manifest_scope(&config, global)?;
-            installer::preflight_delivery_lock(&config, &scope.root)?;
-            if !config.plugins.is_empty() {
-                return plugin::report_install_preflight(&config, global, json);
+            let (records, pending) = installer::plugin_state(&config, &scope.root, global)?;
+            if !config.plugins.is_empty() || !records.is_empty() || pending {
+                return install_plugins(&config, &scope, global, manifest, dry_run, json, pending);
             }
             if apply {
                 if !bootstrap_missing_manifest {
@@ -1045,6 +1054,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Remove {
             skill_name,
+            plugin,
             global,
             yes,
             force,
@@ -1052,6 +1062,9 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             verbose,
         } => {
             let scope = ManifestScope::select(global, &current_dir)?;
+            if plugin {
+                return remover::remove_plugin(&skill_name, &scope, global, yes, dry_run, verbose);
+            }
             if global {
                 validate_manifest_scope(&load_config_for_scope(&scope.path, global)?, true)?;
             }
@@ -1079,7 +1092,19 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let config = load_config_for_scope(&scope.path, global)?;
             validate_config(&config)?;
             validate_manifest_scope(&config, global)?;
-            installer::preflight_delivery_lock(&config, &scope.root)?;
+            let (records, pending) = installer::plugin_state(&config, &scope.root, global)?;
+            let report = if !config.plugins.is_empty() || !records.is_empty() || pending {
+                Some(plugin::engine::list(&plugin::engine::Context {
+                    root: &scope.root,
+                    scope: plugin::scope(global),
+                    config: &config,
+                    entries: &[],
+                    managed: &Default::default(),
+                    base_lock: None,
+                })?)
+            } else {
+                None
+            };
             if config.toolkit.is_none() && !config.skills.is_empty() {
                 linker::require_skill_targets(&config.agents, &scope.root, global)?;
             }
@@ -1104,17 +1129,22 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             }
             let resolved = linker::resolve_skill_dependency_closure(&config.skills, &scope.root)?;
             linker::validate_unique_skill_targets(&resolved)?;
+            let targets = linker::resolve_agent_skill_targets(&config.agents, &scope.root, global)?;
+            let suppressed =
+                plugin::suppressed_links(&scope.root, global, &targets, &records, None)?;
             for skill in &resolved {
                 let mut status = "OK".to_string();
                 let mut linked_targets = Vec::new();
                 let mut bad_targets = Vec::new();
                 let source_dir = linker::resolve_skill_source_dir(skill, &scope.root)?;
                 let source_exists = source_dir.exists();
-                let targets =
-                    linker::resolve_agent_skill_targets(&config.agents, &scope.root, global)?;
-
+                let mut link_targets = Vec::new();
                 for target in &targets {
                     let path = linker::get_skill_target_path(&target.path, &skill.name)?;
+                    if suppressed.contains(&path) {
+                        continue;
+                    }
+                    link_targets.push(target);
                     let label = format!("{} [{}]", target.path.display(), target.agents.join(", "));
                     if path.is_symlink()
                         && source_exists
@@ -1130,14 +1160,14 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                     status = "SOURCE MISSING".to_string();
                 } else if !bad_targets.is_empty() {
                     status = format!("BAD LINK ({})", bad_targets.join(", "));
-                } else if linked_targets.is_empty() && !targets.is_empty() {
+                } else if linked_targets.is_empty() && !link_targets.is_empty() {
                     status = "MISSING/NOT LINKED".to_string();
-                } else if linked_targets.len() < targets.len() {
+                } else if linked_targets.len() < link_targets.len() {
                     status = format!("PARTIALLY LINKED ({})", linked_targets.join(", "));
                 }
 
                 println!(" - {} (Status: {})", skill.name, status);
-                for target in &targets {
+                for target in link_targets {
                     println!(
                         "   - {} (agents: {})",
                         target.path.display(),
@@ -1147,6 +1177,9 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             }
             if config.toolkit.is_some() {
                 toolkit::list(&scope.root)?;
+            }
+            if let Some(report) = report {
+                plugin::print_report(&report, plugin::Output::List)?;
             }
         }
         Commands::Check { global } => {
@@ -1469,6 +1502,95 @@ fn load_config(path: &Path) -> Result<SkillsConfig, Box<dyn std::error::Error>> 
     SkillsConfig::load_from_file(path)
 }
 
+fn install_plugins(
+    config: &SkillsConfig,
+    scope: &ManifestScope,
+    global: bool,
+    manifest: Vec<u8>,
+    dry_run: bool,
+    json: bool,
+    pending: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let preview = dry_run || json;
+    let native_scope = plugin::scope(global);
+    let can_install = plugin::engine::can_install(config, native_scope)?;
+    if pending && !preview {
+        let entries = linker::resolve_entries(&config.skills, &scope.root)?;
+        plugin::engine::recover(&plugin::engine::Context {
+            root: &scope.root,
+            scope: native_scope,
+            config,
+            entries: &entries,
+            managed: &Default::default(),
+            base_lock: None,
+        })?;
+    }
+
+    let (records, pending) = installer::plugin_state(config, &scope.root, global)?;
+    let prepare_links = can_install
+        || records
+            .iter()
+            .any(|record| record.agents.values().any(|state| state.verified.is_some()));
+    let ordinary_install = config.plugins.is_empty() && !prepare_links;
+    if !pending && (can_install || ordinary_install) {
+        let uses_registries = config.skills.iter().any(|skill| skill.path.is_none());
+        if uses_registries {
+            validate_effective_registry_caches(config, &scope.root)?;
+        }
+        if !preview {
+            ensure_global_env()
+                .map_err(|error| format!("cannot initialize SKM user state: {error}"))?;
+            if uses_registries {
+                ensure_registries_cached(config, &scope.root)?;
+            }
+        }
+    }
+    let base_lock = if !pending && (prepare_links || !records.is_empty() && ordinary_install) {
+        installer::prepare(
+            config,
+            &scope.root,
+            global,
+            Some((manifest.clone(), manifest.clone())),
+        )?
+        .project_lock()?
+    } else {
+        None
+    };
+    let entries = if prepare_links {
+        linker::resolve_entries(&config.skills, &scope.root)?
+    } else {
+        Vec::new()
+    };
+    let managed = installer::managed_plugin_links(config, &scope.root, global, &entries)?;
+    let report = plugin::engine::install(
+        &plugin::engine::Context {
+            root: &scope.root,
+            scope: native_scope,
+            config,
+            entries: &entries,
+            managed: &managed,
+            base_lock: base_lock.as_ref(),
+        },
+        preview,
+    )?;
+    plugin::print_report(&report, plugin::Output::Install { json })?;
+    if report.incomplete() {
+        return Err("Plugin installation incomplete".into());
+    }
+    if !preview {
+        let plan = installer::prepare(
+            config,
+            &scope.root,
+            global,
+            Some((manifest.clone(), manifest)),
+        )?;
+        plan.print(false)?;
+        plan.apply()?;
+        eprintln!("Successfully installed all skills.");
+    }
+    Ok(())
+}
+
 fn check_skills(
     config_path: &Path,
     current_dir: &Path,
@@ -1477,7 +1599,22 @@ fn check_skills(
     let config = load_config_for_scope(config_path, global)?;
     validate_config(&config)?;
     validate_manifest_scope(&config, global)?;
-    installer::preflight_delivery_lock(&config, current_dir)?;
+    let (records, pending) = installer::plugin_state(&config, current_dir, global)?;
+    let report = if !config.plugins.is_empty() || !records.is_empty() || pending {
+        let report = plugin::engine::check(&plugin::engine::Context {
+            root: current_dir,
+            scope: plugin::scope(global),
+            config: &config,
+            entries: &[],
+            managed: &Default::default(),
+            base_lock: None,
+        })?;
+        plugin::print_report(&report, plugin::Output::Check)?;
+        Some(report)
+    } else {
+        None
+    };
+    let plugin_ok = report.as_ref().is_none_or(|report| !report.incomplete());
     if config.toolkit.is_none() && !config.skills.is_empty() {
         linker::require_skill_targets(&config.agents, current_dir, global)?;
     }
@@ -1485,6 +1622,9 @@ fn check_skills(
 
     let resolved = linker::resolve_skill_dependency_closure(&config.skills, current_dir)?;
     linker::validate_unique_skill_targets(&resolved)?;
+    let targets = linker::resolve_agent_skill_targets(&config.agents, current_dir, global)?;
+    let suppressed =
+        plugin::suppressed_links(current_dir, global, &targets, &records, report.as_ref())?;
     for skill in &resolved {
         // Verify source path
         let source_dir = linker::resolve_skill_source_dir(skill, current_dir)?;
@@ -1505,8 +1645,11 @@ fn check_skills(
         }
 
         // Verify links
-        for target in linker::resolve_agent_skill_targets(&config.agents, current_dir, global)? {
+        for target in &targets {
             let path = linker::get_skill_target_path(&target.path, &skill.name)?;
+            if suppressed.contains(&path) {
+                continue;
+            }
             if global {
                 let home = dirs::home_dir().ok_or("Could not determine home directory")?;
                 installer::validate_parent(&home, &path)?;
@@ -1536,6 +1679,9 @@ fn check_skills(
         }
     }
 
+    if !plugin_ok {
+        return Err("Plugin verification incomplete".into());
+    }
     if all_ok && config.toolkit.is_some() {
         toolkit::check(&config, current_dir)?;
     } else if all_ok {

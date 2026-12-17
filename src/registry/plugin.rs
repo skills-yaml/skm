@@ -83,6 +83,7 @@ impl VerifiedPluginRelease {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn verify_releases(config: &SkillsConfig) -> Result<()> {
     verify_releases_with_pins(config, &BTreeMap::new()).map(|_| ())
 }

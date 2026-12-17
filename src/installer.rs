@@ -300,6 +300,7 @@ fn prepare_inner(
         project.to_path_buf()
     };
     let targets = linker::resolve_agent_skill_targets(&config.agents, project, global)?;
+    let suppressed = crate::plugin::suppressed_links(project, global, &targets, plugins, None)?;
     let mut public = InstallPlan {
         scope: if global { "global" } else { "project" },
         actions: Vec::new(),
@@ -356,6 +357,9 @@ fn prepare_inner(
         });
         for target in &targets {
             let path = linker::get_skill_target_path(&target.path, &skill.name)?;
+            if suppressed.contains(&path) {
+                continue;
+            }
             validate_parent(&root, &path)?;
             let relative = path.strip_prefix(&root)?;
             outputs.push(LockedOutput {
@@ -537,24 +541,11 @@ fn prepare_inner(
     })
 }
 
-pub(crate) fn verify_plugin_lock_evidence(config: &SkillsConfig) -> Result<()> {
-    if config.plugins.is_empty() {
-        return Ok(());
-    }
-    crate::registry::plugin::verify_releases(config)?;
-    Err("Plugin declarations require verified plugin lock evidence".into())
-}
-
 pub fn verify_lock(config: &SkillsConfig, project: &Path) -> Result<()> {
-    let existing = preflight_lock(project, Some(LegacyLockKind::Skills))?;
-    verify_plugin_lock_evidence(config)?;
-    if existing.is_none() {
+    if read_regular_optional(&project.join(LOCKFILE_NAME))?.is_none() {
         return Ok(());
     }
     let prepared = prepare(config, project, false, None)?;
-    if prepared.has_plugins {
-        return Err("Plugin lock requires verified native installation evidence".into());
-    }
     if prepared.previous_lock != prepared.desired_lock {
         return Err("skills.lock.yaml is stale; run skm install".into());
     }
@@ -663,23 +654,137 @@ pub(crate) fn preflight_lock(
     expected: Option<LegacyLockKind>,
 ) -> Result<Option<Vec<u8>>> {
     lock::require_no_journal(root)?;
+    preflight_lock_envelope(root, expected)
+}
+
+pub(crate) fn preflight_lock_envelope(
+    root: &Path,
+    expected: Option<LegacyLockKind>,
+) -> Result<Option<Vec<u8>>> {
+    let user = crate::config_manager::get_user_config_dir()
+        .is_some_and(|user| user == root || fs::canonicalize(user).is_ok_and(|user| user == root));
     let original = read_regular_optional(&root.join(LOCKFILE_NAME))?;
-    if let Some(bytes) = &original {
-        let (actual, lock, plugins) = lock_header(bytes)?;
-        if let Some(expected) = expected {
-            require_lock_kind(actual, expected)?;
-        }
-        if actual == LegacyLockKind::Toolkit {
-            crate::toolkit::decode_lock(lock)?;
-        } else if !plugins.is_empty() {
-            let user = crate::config_manager::get_user_config_dir().is_some_and(|user| {
-                user == root || fs::canonicalize(user).is_ok_and(|user| user == root)
-            });
-            let scope = if user { Scope::User } else { Scope::Project };
-            validate_plugin_lock(&lock, scope, &plugins)?;
+    validate_lock_envelope(original.as_deref(), expected, crate::plugin::scope(user))?;
+    Ok(original)
+}
+
+fn validate_lock_envelope(
+    bytes: Option<&[u8]>,
+    expected: Option<LegacyLockKind>,
+    scope: Scope,
+) -> Result<Vec<PluginLock>> {
+    let Some(bytes) = bytes else {
+        return Ok(Vec::new());
+    };
+    let (actual, lock, plugins) = lock_header(bytes)?;
+    if let Some(expected) = expected {
+        require_lock_kind(actual, expected)?;
+    }
+    if actual == LegacyLockKind::Toolkit {
+        crate::toolkit::decode_lock(lock)?;
+    } else {
+        validate_plugin_lock(&lock, scope, &plugins)?;
+        if scope == Scope::User
+            && !plugins.is_empty()
+            && lock.as_mapping().is_some_and(|fields| {
+                fields
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), Some("schema_version" | "kind" | "plugins")))
+            })
+        {
+            return Err("User skills.lock.yaml must contain only plugin state".into());
         }
     }
-    Ok(original)
+    Ok(plugins)
+}
+
+pub(crate) fn plugin_state(
+    config: &SkillsConfig,
+    root: &Path,
+    global: bool,
+) -> Result<(Vec<PluginLock>, bool)> {
+    let scope = crate::plugin::scope(global);
+    let journal = lock::read_journal(root)?;
+    let bytes = read_regular_optional(&root.join(LOCKFILE_NAME))?;
+    let records = validate_lock_envelope(bytes.as_deref(), None, scope)?;
+    if config.toolkit.is_some() {
+        if !config.plugins.is_empty() || !records.is_empty() || journal.is_some() {
+            return Err("Plugin delivery requires a skills-only manifest".into());
+        }
+        validate_lock_envelope(bytes.as_deref(), Some(LegacyLockKind::Toolkit), scope)?;
+    } else if let Some(bytes) = bytes {
+        parse_lock(&bytes, LegacyLockKind::Skills)?;
+    }
+    if journal
+        .as_ref()
+        .is_some_and(|journal| journal.scope != scope)
+    {
+        return Err("Invalid plugin recovery journal scope or format".into());
+    }
+    Ok((records, journal.is_some()))
+}
+
+pub(crate) fn recorded_plugins(bytes: Option<&[u8]>) -> Result<Vec<PluginLock>> {
+    bytes
+        .map(|bytes| lock_header(bytes).map(|(_, _, plugins)| plugins))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+// A project link must be recorded at the configured destination and still
+// point to its recorded source. Global skills have no ordinary lock.
+pub(crate) fn managed_plugin_links(
+    config: &SkillsConfig,
+    root: &Path,
+    global: bool,
+    entries: &[linker::ResolvedEntry],
+) -> Result<std::collections::BTreeMap<PathBuf, PathBuf>> {
+    if entries.is_empty() {
+        return Ok(Default::default());
+    }
+    let delivery_root = if global {
+        dirs::home_dir().ok_or("Could not determine home directory")?
+    } else {
+        root.to_owned()
+    };
+    let targets = linker::resolve_agent_skill_targets(&config.agents, root, global)?;
+    let lock = if global {
+        None
+    } else {
+        read_regular_optional(&root.join(LOCKFILE_NAME))?
+            .map(|bytes| -> Result<SkillsLock> {
+                Ok(serde_yaml::from_value(
+                    read_skills_lock(&bytes, Scope::Project)?.0,
+                )?)
+            })
+            .transpose()?
+    };
+    let mut managed = std::collections::BTreeMap::new();
+    for skill in linker::linkable_entries(entries) {
+        for target in &targets {
+            let path = linker::get_skill_target_path(&target.path, &skill.name)?;
+            let locked_skill = lock.as_ref().and_then(|lock| {
+                lock.outputs
+                    .iter()
+                    .any(|output| root.join(&output.path) == path && output.skill == skill.name)
+                    .then(|| lock.skills.iter().find(|locked| locked.name == skill.name))
+                    .flatten()
+            });
+            validate_parent(&delivery_root, &path)?;
+            if !path.is_symlink() || (!global && locked_skill.is_none()) {
+                continue;
+            }
+            let source = if let Some(locked) = locked_skill {
+                linker::resolve_skill_source_dir(&locked_skill_spec(locked), root)?
+            } else {
+                linker::resolve_skill_source_dir(&skill, root)?
+            };
+            if linker::symlink_points_to(&path, &source)? {
+                managed.insert(path, source);
+            }
+        }
+    }
+    Ok(managed)
 }
 
 pub(crate) fn read_regular_optional(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -712,6 +817,14 @@ pub(crate) fn validate_parent(root: &Path, path: &Path) -> Result<()> {
 }
 
 impl Prepared {
+    pub(crate) fn project_lock(&self) -> Result<Option<Value>> {
+        Ok(self
+            .desired_lock
+            .as_deref()
+            .map(serde_yaml::from_slice)
+            .transpose()?)
+    }
+
     pub fn print(&self, json: bool) -> Result<()> {
         if json {
             println!("{}", serde_json::to_string_pretty(&self.public)?);

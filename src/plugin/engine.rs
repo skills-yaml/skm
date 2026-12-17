@@ -88,35 +88,57 @@ impl TargetResult {
     }
 }
 
-#[allow(dead_code, reason = "T7 wires the plugin install command")]
-pub(crate) fn install(context: &Context<'_>, preview: bool) -> Result<Report> {
-    reconcile(context, &BTreeSet::new(), preview, prepare)
+pub(crate) fn can_install(config: &SkillsConfig, scope: Scope) -> Result<bool> {
+    for (target, _) in declarations(config)? {
+        if unavailable(Agent::parse(&target.agent)?, scope).is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-#[allow(dead_code, reason = "T7 wires the plugin remove command")]
+pub(crate) fn install(context: &Context<'_>, preview: bool) -> Result<Report> {
+    // Capability-only failures require neither a writable scope lock nor registry inputs.
+    let no_write = preview
+        || (lock::read_journal(context.root)?.is_none()
+            && snapshot(context)?.records.is_empty()
+            && !can_install(context.config, context.scope)?);
+    let _guard = if no_write {
+        None
+    } else {
+        Some(lock::acquire_scope_lock(context.root)?)
+    };
+    reconcile(context, &BTreeSet::new(), no_write, prepare)
+}
+
+// The caller holds the scope lock through reconciliation and the manifest edit.
 pub(crate) fn remove(
     context: &Context<'_>,
     targets: &BTreeSet<PluginTarget>,
     preview: bool,
 ) -> Result<Report> {
+    if targets.is_empty() {
+        return Ok(Report {
+            plugins: Vec::new(),
+            pending_recovery: false,
+        });
+    }
     reconcile(context, targets, preview, prepare)
 }
 
-#[allow(dead_code, reason = "T7 wires the plugin check command")]
 pub(crate) fn check(context: &Context<'_>) -> Result<Report> {
     inspect(context, true)
 }
 
-#[allow(dead_code, reason = "T7 wires the plugin list command")]
 pub(crate) fn list(context: &Context<'_>) -> Result<Report> {
     inspect(context, false)
 }
 
-#[allow(dead_code, reason = "T7 wires the plugin recovery command")]
 pub(crate) fn recover(context: &Context<'_>) -> Result<Report> {
     let _guard = lock::acquire_scope_lock(context.root)?;
     if let Some(journal) = lock::read_journal(context.root)? {
-        recover_locked(context, &journal)?;
+        recover_locked(context, &journal)
+            .map_err(|error| format!("Pending plugin recovery journal: {error}"))?;
     }
     list(context)
 }
@@ -200,10 +222,20 @@ fn encode(
     snapshot: &Snapshot,
     records: &Records,
 ) -> Result<Option<Vec<u8>>> {
-    if *records == snapshot.records {
+    if *records == snapshot.records && context.base_lock.is_none() {
         return Ok(snapshot.lock.clone());
     }
-    let base = snapshot.base.clone().or_else(|| context.base_lock.cloned());
+    let mut base = snapshot.base.clone().or_else(|| context.base_lock.cloned());
+    if let (Some(base), Some(refresh)) = (&mut base, context.base_lock) {
+        let fields = base.as_mapping_mut().ok_or("Expected a lock mapping")?;
+        for key in ["project", "agents", "skills", "outputs", "bundles"] {
+            if let Some(value) = refresh.get(key) {
+                fields.insert(key.into(), value.clone());
+            } else {
+                fields.remove(key);
+            }
+        }
+    }
     let mut plugins: Vec<PluginLock> = Vec::new();
     for (target, (release, state)) in records {
         if let Some(plugin) = plugins.iter_mut().find(|plugin| plugin.release == *release) {
@@ -258,16 +290,16 @@ fn ordered_targets<'a>(
 ) -> Result<Vec<(PluginTarget, Option<&'a PluginSpec>)>> {
     let mut targets: Vec<_> = declarations(context.config)?
         .into_iter()
-        .map(|(target, pin)| {
-            let pin = (!removed.contains(&target)).then_some(pin);
-            (target, pin)
-        })
+        .filter(|(target, _)| removed.is_empty() || removed.contains(target))
+        .map(|(target, pin)| (target, removed.is_empty().then_some(pin)))
         .collect();
     let declared: BTreeSet<_> = targets.iter().map(|(target, _)| target.clone()).collect();
     targets.extend(
         records
             .keys()
-            .filter(|target| !declared.contains(*target))
+            .filter(|target| {
+                !declared.contains(*target) && (removed.is_empty() || removed.contains(*target))
+            })
             .cloned()
             .map(|target| (target, None)),
     );
@@ -325,7 +357,7 @@ fn recorded_pins(records: &Records) -> Result<BTreeMap<String, String>> {
     Ok(pins)
 }
 
-pub(super) fn unavailable(agent: Agent, scope: Scope) -> Option<(Status, &'static str)> {
+fn unavailable(agent: Agent, scope: Scope) -> Option<(Status, &'static str)> {
     agent.scope_decision(scope).or_else(|| {
         (!adapters::QUALIFIED
             .iter()
@@ -393,7 +425,11 @@ fn inspect(context: &Context<'_>, verify: bool) -> Result<Report> {
                 if let Some((status, reason)) =
                     unavailable(Agent::parse(&target.agent)?, context.scope)
                 {
-                    result.fail(status, reason);
+                    if verify {
+                        result.fail(status, format!("No matching plugin lock record. {reason}"));
+                    } else {
+                        result.fail(status, reason);
+                    }
                 }
             }
             _ => {}
@@ -811,25 +847,11 @@ fn reconcile<R: NativeRunner>(
         &BTreeMap<String, String>,
     ) -> Result<Work<R>>,
 ) -> Result<Report> {
-    if !preview
-        && context.config.plugins.is_empty()
-        && lock::read_journal(context.root)?.is_none()
-        && snapshot(context)?.records.is_empty()
-    {
-        return Ok(Report {
-            plugins: Vec::new(),
-            pending_recovery: false,
-        });
-    }
-    let _guard = if preview {
-        None
-    } else {
-        Some(lock::acquire_scope_lock(context.root)?)
-    };
     let pending = lock::read_journal(context.root)?;
     if let Some(journal) = &pending {
         if !preview {
-            recover_locked(context, journal)?;
+            recover_locked(context, journal)
+                .map_err(|error| format!("Pending plugin recovery journal: {error}"))?;
         }
     }
     let mut snapshot = snapshot(context)?;
@@ -837,7 +859,15 @@ fn reconcile<R: NativeRunner>(
     let targets = ordered_targets(context, &snapshot.records, removed)?;
     let mut work = BTreeMap::new();
     for (target, pin) in &targets {
-        let item = prepare(context, target, *pin, &snapshot.records, &pins)?;
+        let mut item = prepare(context, target, *pin, &snapshot.records, &pins)?;
+        if item.result.version.is_empty() {
+            if let Some((_, pin)) = declarations(context.config)?
+                .into_iter()
+                .find(|(declared, _)| declared == target)
+            {
+                item.result.version.clone_from(&pin.version);
+            }
+        }
         if let Some(release) = &item.requested {
             pins.insert(
                 format!("plugin:{}@{}", target.plugin, release.version),
@@ -847,11 +877,18 @@ fn reconcile<R: NativeRunner>(
         work.insert(target.clone(), item);
     }
     if snapshot.records.is_empty() && work.values().all(|item| item.requested.is_none()) {
+        let mut plugins: Vec<_> = targets
+            .into_iter()
+            .map(|(target, _)| work.remove(&target).expect("reported target").result)
+            .collect();
+        if !preview && !removed.is_empty() {
+            require_files(context.root, &snapshot.manifest, &snapshot.lock)?;
+            for target in &mut plugins {
+                target.fail(Status::Installed, "Plugin reference removed");
+            }
+        }
         return Ok(Report {
-            plugins: targets
-                .into_iter()
-                .map(|(target, _)| work.remove(&target).expect("reported target").result)
-                .collect(),
+            plugins,
             pending_recovery: preview && pending.is_some(),
         });
     }
@@ -898,7 +935,21 @@ fn reconcile<R: NativeRunner>(
     let root = delivery_root(context)?;
     let mut plans = Vec::new();
     for group in groups {
-        let (before, after) = plan_links(context, &root, &group, &previous)?;
+        if group
+            .targets
+            .iter()
+            .any(|target| !work.contains_key(target))
+        {
+            for target in &group.targets {
+                if let Some(item) = work.get_mut(target) {
+                    item.result.fail(
+                        Status::Failed,
+                        "Plugin target shares delivery with another declaration",
+                    );
+                }
+            }
+            continue;
+        }
         for target in &group.targets {
             let item = work.get_mut(target).expect("planned target");
             if let Some(change) = item.change.as_ref().filter(|_| item.requested.is_none()) {
@@ -923,6 +974,15 @@ fn reconcile<R: NativeRunner>(
                 }
             }
         }
+        let (before, after) = if group
+            .targets
+            .iter()
+            .all(|target| work[target].result.status == Status::Installed)
+        {
+            plan_links(context, &root, &group, &previous)?
+        } else {
+            (Links::new(), Links::new())
+        };
         plans.push((group, before, after));
     }
 
@@ -972,7 +1032,15 @@ fn reconcile<R: NativeRunner>(
                     }
                     changes.extend(item.change.take());
                 }
-                let desired = encode(context, &snapshot, &records)?;
+                // Recovery of a native removal validates the ordinary fields
+                // against the pre-change lock. Refresh them outside that journal.
+                let transaction_context = Context {
+                    base_lock: context
+                        .base_lock
+                        .filter(|_| changes.is_empty() || snapshot.base.is_none()),
+                    ..*context
+                };
+                let desired = encode(&transaction_context, &snapshot, &records)?;
                 if let Err(error) = transact(
                     context,
                     &snapshot,
@@ -995,11 +1063,30 @@ fn reconcile<R: NativeRunner>(
                     for target in &group.targets {
                         let item = work.get_mut(target).expect("planned target");
                         let state = snapshot.records.get(target).map(|(_, state)| state);
-                        item.result =
-                            TargetResult::new(target, &item.result.version, context.scope, state);
-                        if state.is_none() {
-                            item.result
-                                .fail(Status::Installed, "Plugin reference removed");
+                        if let Some(state) = state {
+                            item.result = TargetResult::new(
+                                target,
+                                &item.result.version,
+                                context.scope,
+                                Some(state),
+                            );
+                        } else {
+                            let preserved = changes.iter().any(|change| {
+                                change.record.agent == target.agent
+                                    && change.record.after.as_ref().is_some_and(|after| {
+                                        plugin_name(&after.installation.release) == target.plugin
+                                    })
+                            });
+                            let reason = match (preserved, item.result.ownership) {
+                                (true, Some(Ownership::External)) => {
+                                    "Plugin reference removed. External installation preserved"
+                                }
+                                (true, Some(Ownership::SkmOwned)) => {
+                                    "Plugin reference removed. Shared installation preserved"
+                                }
+                                _ => "Plugin reference removed",
+                            };
+                            item.result.fail(Status::Installed, reason);
                         }
                     }
                     continue;

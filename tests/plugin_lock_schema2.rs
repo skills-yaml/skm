@@ -138,7 +138,7 @@ fn valid_schema_two_passes_lock_preflight() {
     let lock = write_yaml(&fixture.project, &project_lock());
     fixture.success(&["list"]);
     fixture.success(&["install", "--json"]);
-    fixture.refuses(&["check"], "requires verified native installation evidence");
+    fixture.refuses(&["check"], "Plugin verification incomplete");
     fixture.assert_project_unchanged(&lock);
     assert!(!fixture.project.join(SCOPE_LOCK).exists());
     assert!(!fixture.project.join(JOURNAL).exists());
@@ -157,14 +157,19 @@ fn ordinary_reinstall_preserves_plugins_and_metadata() {
     fixture.refuses(&["install", "--yes"], "Another plugin writer");
     fixture.assert_project_unchanged(&stale);
     drop(guard);
-    fixture.success(&["install", "--yes"]);
+    fixture.refuses(&["install", "--yes"], "Plugin installation incomplete");
     let lock = fs::read_to_string(fixture.project.join(LOCK)).unwrap();
     let after: Value = serde_yaml::from_str(&lock).unwrap();
-    assert_eq!(after["plugins"], before["plugins"]);
+    let state = &after["plugins"][0]["agents"]["codex"];
+    assert_eq!(
+        state["verified"],
+        before["plugins"][0]["agents"]["codex"]["verified"]
+    );
+    assert_eq!(state["status"], "requires-global");
     assert_eq!(after["publisher_metadata"], before["publisher_metadata"]);
     assert_eq!(after["schema_version"], 2);
     assert_eq!(after["project"], "Plugin compatibility");
-    fixture.success(&["install", "--yes"]);
+    fixture.refuses(&["install", "--yes"], "Plugin installation incomplete");
     fixture.assert_project_unchanged(&lock);
 }
 
@@ -249,7 +254,7 @@ fn rewritten_lock_requires_trusted_restoration() {
 
     fs::write(fixture.project.join(LOCK), &trusted).unwrap();
     fixture.success(&["list"]);
-    fixture.refuses(&["check"], "requires verified native installation evidence");
+    fixture.refuses(&["check"], "Plugin verification incomplete");
     fixture.assert_project_unchanged(&trusted);
 }
 
@@ -269,12 +274,12 @@ fn global_plugin_lock_is_scope_isolated() {
     assert_eq!(fs::read_to_string(global.join(LOCK)).unwrap(), wrong_scope);
 
     lock["plugins"][0]["agents"]["codex"]["requested_scope"] = "user".into();
-    let good = write_yaml(&global, &lock);
+    write_yaml(&global, &lock);
     fixture.success(&["install", "--global", "--yes"]);
     fixture.success(&["list", "--global"]);
     fixture.success(&["remove", "compatibility", "--global", "--yes"]);
     assert!(!fixture.home.join(LINK).exists());
-    assert_eq!(fs::read_to_string(global.join(LOCK)).unwrap(), good);
+    assert!(!global.join(LOCK).exists());
     fixture.assert_project_unchanged(project);
 }
 
@@ -291,13 +296,28 @@ fn pending_recovery_blocks_mutation() {
     ] {
         fs::write(&path, snapshot).unwrap();
         for args in [
-            &["install", "--yes"][..],
-            &["install", "--json"],
-            &["check"],
-            &["config", "set", "name", "edited"],
+            &["config", "set", "name", "edited"][..],
             &["clean", "reset", "--symlinks", "--yes"],
         ] {
             fixture.refuses(args, reason);
+        }
+        if reason == "Pending plugin recovery journal" {
+            let preview = fixture.run(&["install", "--json"]);
+            assert!(!preview.status.success());
+            let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+            assert_eq!(report["pending_recovery"], true);
+            fixture.refuses(&["check"], reason);
+            assert!(!fixture.project.join(SCOPE_LOCK).exists());
+            fixture.refuses(&["install", "--yes"], reason);
+            fs::remove_file(fixture.project.join(SCOPE_LOCK)).unwrap();
+        } else {
+            for args in [
+                &["install", "--yes"][..],
+                &["install", "--json"],
+                &["check"],
+            ] {
+                fixture.refuses(args, reason);
+            }
         }
         fixture.assert_project_unchanged(LEGACY_LOCK);
         assert_eq!(fs::read_to_string(&path).unwrap(), snapshot);

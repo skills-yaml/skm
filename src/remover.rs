@@ -7,6 +7,146 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+pub(crate) fn remove_plugin(
+    name: &str,
+    scope: &crate::ManifestScope,
+    global: bool,
+    yes: bool,
+    dry_run: bool,
+    verbose: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::plugin::{self, delivery::PluginTarget, engine, lock};
+
+    let (namespace, id) = name
+        .split_once('/')
+        .ok_or("Expected a namespaced plugin ID")?;
+    linker::valid_id(namespace)?;
+    linker::valid_id(id)?;
+    crate::load_config_for_scope(&scope.path, global)?;
+    let original = fs::read(&scope.path)?;
+    let config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    crate::validate_config(&config)?;
+    crate::validate_manifest_scope(&config, global)?;
+    let (records, pending) = crate::installer::plugin_state(&config, &scope.root, global)?;
+
+    let mut declarations = Vec::new();
+    let mut targets = BTreeSet::new();
+    for (index, pin) in config.plugins.iter().enumerate() {
+        if pin.name == id && pin.validate_pin()? == namespace {
+            declarations.push(index);
+            targets.extend(
+                pin.agents
+                    .as_deref()
+                    .unwrap_or(&config.agents)
+                    .iter()
+                    .filter(|agent| crate::config::supports_plugins(agent))
+                    .map(|agent| PluginTarget {
+                        plugin: name.to_owned(),
+                        agent: agent.clone(),
+                    }),
+            );
+        }
+    }
+    let matches_record = |record: &lock::PluginLock| {
+        record.release.namespace == namespace && record.release.id == id
+    };
+    if declarations.is_empty() && !records.iter().any(matches_record) && !pending {
+        if verbose {
+            eprintln!("Plugin '{name}' not found in configuration or lock");
+        }
+        return Ok(());
+    }
+    if !dry_run && !yes && !prompt_for_removal(name)? {
+        eprintln!("Removal cancelled.");
+        return Ok(());
+    }
+    if pending && !dry_run {
+        let entries = linker::resolve_entries(&config.skills, &scope.root)?;
+        engine::recover(&engine::Context {
+            root: &scope.root,
+            scope: plugin::scope(global),
+            config: &config,
+            entries: &entries,
+            managed: &Default::default(),
+            base_lock: None,
+        })?;
+    }
+    let _guard = if dry_run {
+        None
+    } else {
+        Some(lock::acquire_scope_lock(&scope.root)?)
+    };
+    if !dry_run {
+        lock::require_no_journal(&scope.root)?;
+    }
+    let (records, pending) = crate::installer::plugin_state(&config, &scope.root, global)?;
+    let mut verified = false;
+    for record in records.iter().filter(|record| matches_record(record)) {
+        verified |= record.agents.values().any(|state| state.verified.is_some());
+        targets.extend(record.agents.keys().map(|agent| PluginTarget {
+            plugin: name.to_owned(),
+            agent: agent.clone(),
+        }));
+    }
+    let entries = if verified {
+        linker::resolve_entries(&config.skills, &scope.root)?
+    } else {
+        Vec::new()
+    };
+    if read_regular_optional(&scope.path)?.as_deref() != Some(&original) {
+        return Err("Manifest changed during removal; retry".into());
+    }
+    let staged = if !dry_run && !declarations.is_empty() {
+        let mut document: serde_yaml::Value = serde_yaml::from_slice(&original)?;
+        let plugins = document["plugins"]
+            .as_sequence_mut()
+            .ok_or("plugins must be a YAML sequence")?;
+        for index in declarations.into_iter().rev() {
+            plugins.remove(index);
+        }
+        if plugins.is_empty() {
+            document
+                .as_mapping_mut()
+                .ok_or("Expected a manifest mapping")?
+                .remove("plugins");
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(&scope.root)?;
+        staged
+            .as_file()
+            .set_permissions(regular_manifest_metadata(&scope.path)?.permissions())?;
+        staged.write_all(serde_yaml::to_string(&document)?.as_bytes())?;
+        staged.as_file().sync_all()?;
+        Some(staged)
+    } else {
+        None
+    };
+    let managed = crate::installer::managed_plugin_links(&config, &scope.root, global, &entries)?;
+    let mut report = engine::remove(
+        &engine::Context {
+            root: &scope.root,
+            scope: plugin::scope(global),
+            config: &config,
+            entries: &entries,
+            managed: &managed,
+            base_lock: None,
+        },
+        &targets,
+        dry_run,
+    )?;
+    report.pending_recovery |= pending;
+    if report.incomplete() {
+        plugin::print_report(&report, plugin::Output::Remove { preview: dry_run })?;
+        return Err("Plugin removal incomplete".into());
+    }
+    if let Some(staged) = staged {
+        if read_regular_optional(&scope.path)?.as_deref() != Some(&original) {
+            return Err("Manifest changed during removal; retry".into());
+        }
+        staged.persist(&scope.path)?;
+    }
+    plugin::print_report(&report, plugin::Output::Remove { preview: dry_run })
+}
+
 /// Remove a skill from configuration and unlink from agents
 pub fn remove_skill(
     skill_name: &str,
