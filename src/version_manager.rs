@@ -495,6 +495,7 @@ pub fn use_version(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let original = fs::read(config_path)?;
     let mut config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
 
     // Find and update the skill
     let skill_index = config
@@ -653,6 +654,7 @@ pub fn update_to_latest(
     // Get current config
     let original = fs::read(config_path)?;
     let config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
     for skill in &config.skills {
         skill.validate_kind()?;
     }
@@ -775,6 +777,7 @@ pub fn upgrade_all(
     }
     let original = fs::read(config_path)?;
     let mut config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
     let mut changes = Vec::new();
     for skill in &mut config.skills {
         if skill.is_bundle() {
@@ -963,6 +966,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         mock_config.save_to_file(&config_path).unwrap();

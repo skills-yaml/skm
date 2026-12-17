@@ -1667,6 +1667,7 @@ mod tests {
             }),
             bundles: vec!["development-core".to_string()],
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         (temp, config)

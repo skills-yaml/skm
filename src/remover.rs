@@ -51,6 +51,7 @@ where
 
     let original = fs::read(&config_path)?;
     let mut config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
 
     let Some(skill) = config
         .skills
@@ -748,6 +749,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(project.join("skills.yaml")).unwrap();
