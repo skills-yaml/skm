@@ -1,11 +1,20 @@
 use crate::config::{SkillSpec, SkillsConfig};
 use crate::linker;
 use serde::{Deserialize, Serialize};
+use serde_yaml::Value;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub(crate) const LOCKFILE_NAME: &str = "skills.lock.yaml";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LegacyLockKind {
+    Skills,
+    Toolkit,
+}
 
 #[derive(Serialize)]
 struct SkillsLock {
@@ -110,7 +119,9 @@ pub struct Prepared {
     public: InstallPlan,
     links: Vec<LinkAction>,
     removals: Vec<RemoveAction>,
-    lock: Option<(PathBuf, Option<Vec<u8>>, Vec<u8>)>,
+    lock_path: PathBuf,
+    previous_lock: Option<Vec<u8>>,
+    desired_lock: Option<Vec<u8>>,
     manifest: Option<(PathBuf, Vec<u8>, Vec<u8>)>,
     project: PathBuf,
     root: PathBuf,
@@ -132,13 +143,8 @@ fn resolve_named_bundle(
     config: &SkillsConfig,
     project: &Path,
     name: &str,
+    lock: &Value,
 ) -> Result<Vec<linker::ResolvedEntry>> {
-    let bytes = read_regular_optional(&project.join("skills.lock.yaml"))?
-        .ok_or("A named bundle upgrade requires an existing lock; run skm install first")?;
-    let lock: serde_yaml::Value = serde_yaml::from_slice(&bytes)?;
-    if lock.get("kind").and_then(|v| v.as_str()) != Some("skills") {
-        return Err("skills.lock.yaml is not a skills-only lockfile".into());
-    }
     let old_bundles: Vec<LockedBundle> = serde_yaml::from_value(
         lock.get("bundles")
             .cloned()
@@ -259,8 +265,21 @@ fn prepare_inner(
     if global && config.skills.iter().any(|skill| skill.is_bundle()) {
         return Err("published bundles are project-only".into());
     }
+    let lock_path = project.join(LOCKFILE_NAME);
+    let previous_lock = read_regular_optional(&lock_path)?;
+    let previous = previous_lock
+        .as_deref()
+        .map(|bytes| parse_lock(bytes, LegacyLockKind::Skills))
+        .transpose()?;
     let entries = match selected_bundle {
-        Some(name) => resolve_named_bundle(config, project, name)?,
+        Some(name) => resolve_named_bundle(
+            config,
+            project,
+            name,
+            previous
+                .as_ref()
+                .ok_or("A named bundle upgrade requires an existing lock; run skm install first")?,
+        )?,
         None => linker::resolve_entries(&config.skills, project)?,
     };
     let resolved = linker::linkable_entries(&entries);
@@ -369,21 +388,12 @@ fn prepare_inner(
         }
     }
     outputs.sort_by(|a, b| a.path.cmp(&b.path));
-    let lock = if global {
+    let desired_lock = if global {
         None
     } else {
-        let lock_path = project.join("skills.lock.yaml");
-        let existing = read_regular_optional(&lock_path)?;
-        if let Some(bytes) = &existing {
-            let value: serde_yaml::Value = serde_yaml::from_slice(bytes)?;
-            if value.get("kind").and_then(serde_yaml::Value::as_str) != Some("skills") {
-                return Err("skills.lock.yaml is not a skills-only lockfile".into());
-            }
-        }
         // Only remove previously locked bundle members no longer required by
         // any current entry. Derive targets and require the old registry link.
-        if let Some(bytes) = &existing {
-            let previous: serde_yaml::Value = serde_yaml::from_slice(bytes)?;
+        if let Some(previous) = &previous {
             if let Some(old_bundles) = previous.get("bundles") {
                 let old_bundles: Vec<LockedBundle> = serde_yaml::from_value(old_bundles.clone())?;
                 let mut planned = std::collections::BTreeSet::new();
@@ -460,8 +470,7 @@ fn prepare_inner(
             skills: locked_skills,
             outputs,
         })?;
-        if let Some(bytes) = &existing {
-            let previous: serde_yaml::Value = serde_yaml::from_slice(bytes)?;
+        if let Some(previous) = &previous {
             if let Some(metadata) = previous.as_mapping() {
                 let fields = desired.as_mapping_mut().unwrap();
                 for (key, value) in metadata {
@@ -472,9 +481,9 @@ fn prepare_inner(
             }
         }
         let desired = serde_yaml::to_string(&desired)?.into_bytes();
-        if existing.as_deref() != Some(desired.as_slice()) {
+        if previous_lock.as_deref() != Some(desired.as_slice()) {
             public.actions.push(PlanAction {
-                action: if existing.is_some() {
+                action: if previous_lock.is_some() {
                     "replace"
                 } else {
                     "create"
@@ -483,7 +492,7 @@ fn prepare_inner(
                 target: None,
             });
         }
-        Some((lock_path, existing, desired))
+        Some(desired)
     };
     if let Some((original, _)) = &manifest {
         if read_regular_optional(&project.join("skills.yaml"))?.as_deref()
@@ -507,7 +516,9 @@ fn prepare_inner(
         public,
         links,
         removals,
-        lock,
+        lock_path,
+        previous_lock,
+        desired_lock,
         manifest,
         project: project.to_path_buf(),
         root,
@@ -515,23 +526,19 @@ fn prepare_inner(
 }
 
 pub fn verify_lock(config: &SkillsConfig, project: &Path) -> Result<()> {
-    let path = project.join("skills.lock.yaml");
-    if read_regular_optional(&path)?.is_none() {
+    if preflight_lock(project, Some(LegacyLockKind::Skills))?.is_none() {
         return Ok(());
     }
     let prepared = prepare(config, project, false, None)?;
-    if let Some((_, existing, desired)) = prepared.lock {
-        if existing.as_deref() != Some(desired.as_slice()) {
-            return Err("skills.lock.yaml is stale; run skm install".into());
-        }
+    if prepared.previous_lock != prepared.desired_lock {
+        return Err("skills.lock.yaml is stale; run skm install".into());
     }
     Ok(())
 }
 
 /// Keep an existing skills-only lock current after an independent manifest command.
 pub fn sync_existing_lock(config_path: &Path, project: &Path) -> Result<()> {
-    let lock_path = project.join("skills.lock.yaml");
-    if read_regular_optional(&lock_path)?.is_none() {
+    if preflight_lock(project, None)?.is_none() {
         return Ok(());
     }
     let config = SkillsConfig::load_from_file(config_path)?;
@@ -545,7 +552,73 @@ pub fn sync_existing_lock(config_path: &Path, project: &Path) -> Result<()> {
     prepared.apply()
 }
 
-fn read_regular_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+fn lock_header(bytes: &[u8]) -> Result<(LegacyLockKind, Value)> {
+    let lock: Value = serde_yaml::from_slice(bytes)?;
+    let schema = lock
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .ok_or("skills.lock.yaml must have an integer schema_version")?;
+    if schema != 1 {
+        return Err(format!("unsupported lockfile schema: {schema}").into());
+    }
+    if lock.get("plugins").is_some() {
+        return Err("skills.lock.yaml schema 1 must not contain plugin state".into());
+    }
+    let kind = match lock.get("kind") {
+        Some(Value::String(kind)) if kind == "skills" => LegacyLockKind::Skills,
+        None => LegacyLockKind::Toolkit,
+        Some(_) => return Err("unsupported skills.lock.yaml kind".into()),
+    };
+    Ok((kind, lock))
+}
+
+fn require_lock_kind(actual: LegacyLockKind, expected: LegacyLockKind) -> Result<()> {
+    if actual != expected {
+        return Err(match expected {
+            LegacyLockKind::Skills => "skills.lock.yaml is not a skills-only lockfile",
+            LegacyLockKind::Toolkit => "skills.lock.yaml is not a toolkit lockfile",
+        }
+        .into());
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_lock(bytes: &[u8], expected: LegacyLockKind) -> Result<Value> {
+    let (actual, lock) = lock_header(bytes)?;
+    require_lock_kind(actual, expected)?;
+    Ok(lock)
+}
+
+pub(crate) fn preflight_delivery_lock(
+    config: &SkillsConfig,
+    root: &Path,
+) -> Result<Option<Vec<u8>>> {
+    let kind = if config.toolkit.is_some() {
+        LegacyLockKind::Toolkit
+    } else {
+        LegacyLockKind::Skills
+    };
+    preflight_lock(root, Some(kind))
+}
+
+pub(crate) fn preflight_lock(
+    root: &Path,
+    expected: Option<LegacyLockKind>,
+) -> Result<Option<Vec<u8>>> {
+    let original = read_regular_optional(&root.join(LOCKFILE_NAME))?;
+    if let Some(bytes) = &original {
+        let (actual, lock) = lock_header(bytes)?;
+        if let Some(expected) = expected {
+            require_lock_kind(actual, expected)?;
+        }
+        if actual == LegacyLockKind::Toolkit {
+            crate::toolkit::decode_lock(lock)?;
+        }
+    }
+    Ok(original)
+}
+
+pub(crate) fn read_regular_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
             Ok(Some(fs::read(path)?))
@@ -603,10 +676,10 @@ impl Prepared {
                 return Err("skills.yaml changed after planning; retry".into());
             }
         }
-        if let Some((path, previous, _)) = &self.lock {
-            if read_regular_optional(path)?.as_ref() != previous.as_ref() {
-                return Err("skills.lock.yaml changed after planning; retry".into());
-            }
+        let path = &self.lock_path;
+        let previous = &self.previous_lock;
+        if read_regular_optional(path)?.as_ref() != previous.as_ref() {
+            return Err("skills.lock.yaml changed after planning; retry".into());
         }
         // Even a no-op plan must still describe the observed sources and targets.
         for link in &self.links {
@@ -691,36 +764,36 @@ impl Prepared {
                     fs::rename(staged, path)?;
                 }
             }
-            if let Some((path, previous, desired)) = &self.lock {
-                if previous.as_deref() != Some(desired.as_slice()) {
-                    if read_regular_optional(path)?.as_ref() != previous.as_ref() {
-                        return Err("skills.lock.yaml changed during installation; retry".into());
-                    }
-                    let staged = transaction.path().join("skills.lock.yaml.new");
-                    fs::write(&staged, desired)?;
-                    if previous.is_some() {
-                        fs::set_permissions(&staged, fs::metadata(path)?.permissions())?;
-                        fs::rename(path, transaction.path().join("skills.lock.yaml.old"))?;
-                        lock_moved = true;
-                    }
-                    fs::rename(staged, path)?;
+            if read_regular_optional(path)?.as_ref() != previous.as_ref() {
+                return Err("skills.lock.yaml changed during installation; retry".into());
+            }
+            if let Some(desired) = self
+                .desired_lock
+                .as_deref()
+                .filter(|desired| previous.as_deref() != Some(*desired))
+            {
+                let staged = transaction.path().join("skills.lock.yaml.new");
+                fs::write(&staged, desired)?;
+                if previous.is_some() {
+                    fs::set_permissions(&staged, fs::metadata(path)?.permissions())?;
+                    fs::rename(path, transaction.path().join("skills.lock.yaml.old"))?;
+                    lock_moved = true;
                 }
+                fs::rename(staged, path)?;
             }
             Ok(())
         })();
         if let Err(error) = result {
             let mut rollback_errors = Vec::new();
-            if let Some((path, _, _)) = &self.lock {
-                if lock_moved {
-                    if path.exists() && fs::remove_file(path).is_err() {
-                        rollback_errors
-                            .push(format!("could not remove new lockfile: {}", path.display()));
-                    }
-                    if let Err(restore) =
-                        fs::rename(transaction.path().join("skills.lock.yaml.old"), path)
-                    {
-                        rollback_errors.push(format!("could not restore lockfile: {restore}"));
-                    }
+            if lock_moved {
+                if path.exists() && fs::remove_file(path).is_err() {
+                    rollback_errors
+                        .push(format!("could not remove new lockfile: {}", path.display()));
+                }
+                if let Err(restore) =
+                    fs::rename(transaction.path().join("skills.lock.yaml.old"), path)
+                {
+                    rollback_errors.push(format!("could not restore lockfile: {restore}"));
                 }
             }
             if let Some((path, _, _)) = &self.manifest {

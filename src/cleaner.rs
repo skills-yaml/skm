@@ -63,6 +63,7 @@ pub fn clean_symlinks(
     }
 
     let scope = crate::ManifestScope::select(global, &current_dir)?;
+    let previous_lock = crate::installer::preflight_lock(&scope.root, None)?;
     let project_config = match fs::symlink_metadata(&scope.path) {
         Ok(_) => Some(crate::load_config(&scope.path)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -221,6 +222,11 @@ pub fn clean_symlinks(
         }
     }
 
+    if crate::installer::read_regular_optional(&scope.root.join(crate::installer::LOCKFILE_NAME))?
+        != previous_lock
+    {
+        return Err("skills.lock.yaml changed during cleanup; retry".into());
+    }
     // Refuse changed parents or links before removing any candidate, and recheck
     // each parent immediately before its mutation.
     for info in &symlinks_to_clean {
@@ -317,7 +323,6 @@ fn insert_dev_skill_names(
 
 #[derive(Deserialize)]
 struct CleanupLock {
-    kind: String,
     #[serde(default)]
     bundles: Vec<CleanupBundle>,
 }
@@ -338,17 +343,14 @@ fn installed_bundle_member_names(
     config: &SkillsConfig,
     project_root: &Path,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let path = project_root.join("skills.lock.yaml");
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return Err("skills.lock.yaml must be a regular file".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    }
-    let lock: CleanupLock = serde_yaml::from_slice(&fs::read(path)?)?;
-    if lock.kind != "skills" {
-        return Err("skills.lock.yaml is not a skills-only lockfile".into());
-    }
+    let path = project_root.join(crate::installer::LOCKFILE_NAME);
+    let Some(bytes) = crate::installer::read_regular_optional(&path)? else {
+        return Ok(Vec::new());
+    };
+    let lock: CleanupLock = serde_yaml::from_value(crate::installer::parse_lock(
+        &bytes,
+        crate::installer::LegacyLockKind::Skills,
+    )?)?;
     let mut names = Vec::new();
     for bundle in lock.bundles {
         if config.skills.iter().any(|skill| {
@@ -795,6 +797,19 @@ pub fn reset(
         return Err("Must specify at least one of --config, --cache, --symlinks, or --all".into());
     }
 
+    let project_lock = if reset_config || reset_symlinks {
+        Some(crate::installer::preflight_lock(&current_dir, None)?)
+    } else {
+        None
+    };
+    let global_lock = if reset_symlinks {
+        let scope = crate::ManifestScope::select(true, &current_dir)?;
+        let previous = crate::installer::preflight_lock(&scope.root, None)?;
+        Some((scope.root.join(crate::installer::LOCKFILE_NAME), previous))
+    } else {
+        None
+    };
+
     // Determine backup directory
     let backup_dir = if backup {
         let dir = match backup_dir {
@@ -902,6 +917,17 @@ pub fn reset(
         }
     }
 
+    if let Some(previous) = project_lock {
+        let path = current_dir.join(crate::installer::LOCKFILE_NAME);
+        if crate::installer::read_regular_optional(&path)? != previous {
+            return Err("Project skills.lock.yaml changed during reset; retry".into());
+        }
+    }
+    if let Some((path, previous)) = global_lock {
+        if crate::installer::read_regular_optional(&path)? != previous {
+            return Err("Global skills.lock.yaml changed during reset; retry".into());
+        }
+    }
     // Check the global destination before creating backup directories or modifying files.
     if reset_config {
         crate::config_manager::check_base_settings_target(false)?;

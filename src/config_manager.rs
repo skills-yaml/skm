@@ -174,12 +174,15 @@ fn prepare_settings_reset_remainder() -> ConfigResult<()> {
     let existing_manifest = read_regular_file(&manifest)?;
     if let Some(content) = &existing_manifest {
         validate_manifest(content, &manifest)?;
+    } else {
+        crate::installer::preflight_lock(&parent, None)?;
     }
     directory(&parent, true)?;
     let cache = parent.join("cache");
     directory(&cache, true)?;
     directory(&cache.join("registries"), true)?;
     if existing_manifest.is_none() {
+        crate::installer::preflight_lock(&parent, None)?;
         publish_missing(&manifest, EMPTY_GLOBAL_MANIFEST)?;
     }
     let content =
@@ -404,6 +407,8 @@ pub fn bootstrap_user_home() -> ConfigResult<()> {
     let manifest = read_regular_file(&manifest_path)?;
     if let Some(content) = &manifest {
         validate_manifest(content, &manifest_path)?;
+    } else {
+        crate::installer::preflight_lock(&config_dir, None)?;
     }
     if existing_directory(&cache_path)? {
         existing_directory(&registries_path)?;
@@ -435,6 +440,7 @@ pub fn bootstrap_user_home() -> ConfigResult<()> {
         publish_missing(&config_path, &content)?;
     }
     if manifest.is_none() {
+        crate::installer::preflight_lock(&config_dir, None)?;
         publish_missing(&manifest_path, EMPTY_GLOBAL_MANIFEST)?;
     }
     directory(&cache_path, true)?;
