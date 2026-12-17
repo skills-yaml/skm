@@ -140,7 +140,7 @@ impl PluginSpec {
 }
 
 // Match the Registry's SEMVER_PATTERN, without imposing an integer size limit.
-fn valid_plugin_version(version: &str) -> bool {
+pub(crate) fn valid_plugin_version(version: &str) -> bool {
     fn number(value: &str) -> bool {
         !value.is_empty()
             && (value == "0" || !value.starts_with('0'))

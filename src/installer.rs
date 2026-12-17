@@ -525,8 +525,18 @@ fn prepare_inner(
     })
 }
 
+pub(crate) fn verify_plugin_lock_evidence(config: &SkillsConfig) -> Result<()> {
+    if config.plugins.is_empty() {
+        return Ok(());
+    }
+    crate::registry::plugin::verify_releases(config)?;
+    Err("Plugin declarations require verified plugin lock evidence".into())
+}
+
 pub fn verify_lock(config: &SkillsConfig, project: &Path) -> Result<()> {
-    if preflight_lock(project, Some(LegacyLockKind::Skills))?.is_none() {
+    let existing = preflight_lock(project, Some(LegacyLockKind::Skills))?;
+    verify_plugin_lock_evidence(config)?;
+    if existing.is_none() {
         return Ok(());
     }
     let prepared = prepare(config, project, false, None)?;

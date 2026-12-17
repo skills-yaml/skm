@@ -203,6 +203,10 @@ pub fn check(config: &SkillsConfig, project_root: &Path) -> Result<(), Box<dyn s
                 .into(),
         );
     }
+    if !config.plugins.is_empty() {
+        load_previous_lock(project_root)?;
+        crate::installer::verify_plugin_lock_evidence(config)?;
+    }
     let resolved = build_plan(config, project_root)?;
     let previous = resolved
         .previous_lock
