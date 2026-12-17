@@ -4,6 +4,7 @@ pub(crate) mod runner;
 
 use crate::config::{supports_plugins, SkillsConfig};
 use serde::Serialize;
+pub(crate) mod lock;
 
 #[derive(Serialize)]
 struct Target<'a> {

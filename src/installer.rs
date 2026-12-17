@@ -1,5 +1,6 @@
 use crate::config::{SkillSpec, SkillsConfig};
 use crate::linker;
+use crate::plugin::lock::{self, PluginLock, Scope};
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 use std::fs;
@@ -16,13 +17,13 @@ pub(crate) enum LegacyLockKind {
     Toolkit,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct SkillsLock {
     schema_version: u32,
-    kind: &'static str,
+    kind: String,
     project: String,
     agents: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bundles: Vec<LockedBundle>,
     skills: Vec<LockedSkill>,
     outputs: Vec<LockedOutput>,
@@ -47,7 +48,7 @@ struct LockedSkill {
     path: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct LockedOutput {
     path: String,
     skill: String,
@@ -123,6 +124,7 @@ pub struct Prepared {
     previous_lock: Option<Vec<u8>>,
     desired_lock: Option<Vec<u8>>,
     manifest: Option<(PathBuf, Vec<u8>, Vec<u8>)>,
+    has_plugins: bool,
     project: PathBuf,
     root: PathBuf,
 }
@@ -266,18 +268,23 @@ fn prepare_inner(
         return Err("published bundles are project-only".into());
     }
     let lock_path = project.join(LOCKFILE_NAME);
+    lock::require_no_journal(project)?;
+    let scope = if global { Scope::User } else { Scope::Project };
     let previous_lock = read_regular_optional(&lock_path)?;
     let previous = previous_lock
         .as_deref()
-        .map(|bytes| parse_lock(bytes, LegacyLockKind::Skills))
+        .map(|bytes| read_skills_lock(bytes, scope))
         .transpose()?;
+    let (previous, plugins) = match &previous {
+        Some((lock, plugins)) => (Some(lock), plugins.as_slice()),
+        None => (None, &[][..]),
+    };
     let entries = match selected_bundle {
         Some(name) => resolve_named_bundle(
             config,
             project,
             name,
             previous
-                .as_ref()
                 .ok_or("A named bundle upgrade requires an existing lock; run skm install first")?,
         )?,
         None => linker::resolve_entries(&config.skills, project)?,
@@ -393,7 +400,7 @@ fn prepare_inner(
     } else {
         // Only remove previously locked bundle members no longer required by
         // any current entry. Derive targets and require the old registry link.
-        if let Some(previous) = &previous {
+        if let Some(previous) = previous {
             if let Some(old_bundles) = previous.get("bundles") {
                 let old_bundles: Vec<LockedBundle> = serde_yaml::from_value(old_bundles.clone())?;
                 let mut planned = std::collections::BTreeSet::new();
@@ -463,24 +470,27 @@ fn prepare_inner(
         }
         let mut desired = serde_yaml::to_value(SkillsLock {
             schema_version: 1,
-            kind: "skills",
+            kind: "skills".into(),
             project: config.name.clone(),
             agents: config.agents.clone(),
             bundles: locked_bundles,
             skills: locked_skills,
             outputs,
         })?;
-        if let Some(previous) = &previous {
+        if let Some(previous) = previous {
             if let Some(metadata) = previous.as_mapping() {
                 let fields = desired.as_mapping_mut().unwrap();
                 for (key, value) in metadata {
-                    if key.as_str() != Some("bundles") && !fields.contains_key(key) {
+                    if !matches!(key.as_str(), Some("bundles" | "plugins"))
+                        && !fields.contains_key(key)
+                    {
                         fields.insert(key.clone(), value.clone());
                     }
                 }
             }
         }
-        let desired = serde_yaml::to_string(&desired)?.into_bytes();
+        let desired = lock::encode_lock(Some(desired), scope, plugins)?
+            .expect("project lock encoding always returns bytes");
         if previous_lock.as_deref() != Some(desired.as_slice()) {
             public.actions.push(PlanAction {
                 action: if previous_lock.is_some() {
@@ -512,6 +522,7 @@ fn prepare_inner(
         }
         (path, original, updated)
     });
+    let has_plugins = !plugins.is_empty();
     Ok(Prepared {
         public,
         links,
@@ -520,6 +531,7 @@ fn prepare_inner(
         previous_lock,
         desired_lock,
         manifest,
+        has_plugins,
         project: project.to_path_buf(),
         root,
     })
@@ -540,6 +552,9 @@ pub fn verify_lock(config: &SkillsConfig, project: &Path) -> Result<()> {
         return Ok(());
     }
     let prepared = prepare(config, project, false, None)?;
+    if prepared.has_plugins {
+        return Err("Plugin lock requires verified native installation evidence".into());
+    }
     if prepared.previous_lock != prepared.desired_lock {
         return Err("skills.lock.yaml is stale; run skm install".into());
     }
@@ -562,24 +577,32 @@ pub fn sync_existing_lock(config_path: &Path, project: &Path) -> Result<()> {
     prepared.apply()
 }
 
-fn lock_header(bytes: &[u8]) -> Result<(LegacyLockKind, Value)> {
+fn lock_header(bytes: &[u8]) -> Result<(LegacyLockKind, Value, Vec<PluginLock>)> {
     let lock: Value = serde_yaml::from_slice(bytes)?;
     let schema = lock
         .get("schema_version")
         .and_then(Value::as_u64)
         .ok_or("skills.lock.yaml must have an integer schema_version")?;
-    if schema != 1 {
-        return Err(format!("unsupported lockfile schema: {schema}").into());
-    }
-    if lock.get("plugins").is_some() {
-        return Err("skills.lock.yaml schema 1 must not contain plugin state".into());
-    }
-    let kind = match lock.get("kind") {
-        Some(Value::String(kind)) if kind == "skills" => LegacyLockKind::Skills,
-        None => LegacyLockKind::Toolkit,
-        Some(_) => return Err("unsupported skills.lock.yaml kind".into()),
+    let plugins = match schema {
+        1 if lock.get("plugins").is_some() => {
+            return Err("skills.lock.yaml schema 1 must not contain plugin state. Restore a trusted plugin-aware lock backup and verify native installation state before retrying.".into());
+        }
+        1 => Vec::new(),
+        2 => lock::decode_plugins(&lock)?,
+        _ => return Err(format!("unsupported lockfile schema: {schema}").into()),
     };
-    Ok((kind, lock))
+    let kind = match lock.get("kind") {
+        Some(Value::String(kind))
+            if schema == 2 && kind == "skills" && lock.get("toolkit").is_some() =>
+        {
+            return Err("Conflicting toolkit data in schema-2 skills.lock.yaml".into());
+        }
+        Some(Value::String(kind)) if kind == "skills" => LegacyLockKind::Skills,
+        None if schema == 1 => LegacyLockKind::Toolkit,
+        Some(_) => return Err("unsupported skills.lock.yaml kind".into()),
+        None => return Err("Schema-2 skills.lock.yaml requires kind: skills".into()),
+    };
+    Ok((kind, lock, plugins))
 }
 
 fn require_lock_kind(actual: LegacyLockKind, expected: LegacyLockKind) -> Result<()> {
@@ -594,9 +617,33 @@ fn require_lock_kind(actual: LegacyLockKind, expected: LegacyLockKind) -> Result
 }
 
 pub(crate) fn parse_lock(bytes: &[u8], expected: LegacyLockKind) -> Result<Value> {
-    let (actual, lock) = lock_header(bytes)?;
+    let (actual, lock, _) = lock_header(bytes)?;
     require_lock_kind(actual, expected)?;
     Ok(lock)
+}
+
+fn read_skills_lock(bytes: &[u8], scope: Scope) -> Result<(Value, Vec<PluginLock>)> {
+    let (actual, lock, plugins) = lock_header(bytes)?;
+    require_lock_kind(actual, LegacyLockKind::Skills)?;
+    validate_plugin_lock(&lock, scope, &plugins)?;
+    Ok((lock, plugins))
+}
+
+fn validate_plugin_lock(lock: &Value, scope: Scope, plugins: &[PluginLock]) -> Result<()> {
+    lock::validate_scope(scope, plugins)?;
+    if !plugins.is_empty() && scope == Scope::Project {
+        for field in ["agents", "skills", "outputs", "bundles"] {
+            if lock.get(field).is_some_and(|value| !value.is_sequence()) {
+                return Err(format!(
+                    "Invalid schema-2 project lock fields: {field} must be a sequence"
+                )
+                .into());
+            }
+        }
+        serde_yaml::from_value::<SkillsLock>(lock.clone())
+            .map_err(|error| format!("Invalid schema-2 project lock fields: {error}"))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn preflight_delivery_lock(
@@ -615,14 +662,21 @@ pub(crate) fn preflight_lock(
     root: &Path,
     expected: Option<LegacyLockKind>,
 ) -> Result<Option<Vec<u8>>> {
+    lock::require_no_journal(root)?;
     let original = read_regular_optional(&root.join(LOCKFILE_NAME))?;
     if let Some(bytes) = &original {
-        let (actual, lock) = lock_header(bytes)?;
+        let (actual, lock, plugins) = lock_header(bytes)?;
         if let Some(expected) = expected {
             require_lock_kind(actual, expected)?;
         }
         if actual == LegacyLockKind::Toolkit {
             crate::toolkit::decode_lock(lock)?;
+        } else if !plugins.is_empty() {
+            let user = crate::config_manager::get_user_config_dir().is_some_and(|user| {
+                user == root || fs::canonicalize(user).is_ok_and(|user| user == root)
+            });
+            let scope = if user { Scope::User } else { Scope::Project };
+            validate_plugin_lock(&lock, scope, &plugins)?;
         }
     }
     Ok(original)
@@ -681,6 +735,14 @@ impl Prepared {
     }
 
     pub(crate) fn apply_with_failure(&self, fail_after_link: Option<usize>) -> Result<()> {
+        lock::require_no_journal(&self.project)?;
+        let _scope_lock = if self.has_plugins && !self.public.actions.is_empty() {
+            let guard = lock::acquire_scope_lock(&self.project)?;
+            lock::require_no_journal(&self.project)?;
+            Some(guard)
+        } else {
+            None
+        };
         if let Some((path, original, _)) = &self.manifest {
             if read_regular_optional(path)?.as_deref() != Some(original.as_slice()) {
                 return Err("skills.yaml changed after planning; retry".into());
@@ -761,6 +823,7 @@ impl Prepared {
                     .into());
                 }
             }
+            lock::require_no_journal(&self.project)?;
             if let Some((path, original, updated)) = &self.manifest {
                 if original != updated {
                     if read_regular_optional(path)?.as_deref() != Some(original.as_slice()) {

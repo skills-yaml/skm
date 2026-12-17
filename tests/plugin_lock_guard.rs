@@ -6,7 +6,28 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "name: fixture\nagents: [codex]\nskills: [{name: sample, path: ./local}]\n";
-const PLUGIN_LOCK: &str = "schema_version: 2\nkind: skills\nplugins: []\n";
+const UNSUPPORTED_LOCK: &str = "schema_version: 9\nkind: skills\n";
+const DAMAGED_PLUGIN_RECORDS: &str = "\
+plugins:
+- namespace: workspace
+  id: workspace-toolkit
+  name: workspace-toolkit
+  version: 0.20.0
+  source:
+    marketplace: skills-yaml/registry
+    path: plugins/workspace/workspace-toolkit/v0.20.0
+    ref: plugin/workspace/workspace-toolkit/v0.20.0
+  resolved_sha: 0123456789abcdef0123456789abcdef01234567
+  provided_skills: [workspace/write-spec]
+  agents:
+    codex:
+      requested_scope: project
+      actual_scope: project
+      native_id: workspace-toolkit@registry
+      ownership: skm-owned
+      status: installed
+      reason: ''
+";
 const LOCK: &str = "skills.lock.yaml";
 const LINK: &str = ".agents/skills/sample";
 
@@ -74,42 +95,58 @@ fn assert_scope(scope: &Path, link: &Path, lock: &str) {
 }
 
 #[test]
-fn rejects_unsupported_project_lock_before_delivery_and_maintenance() {
+fn rejects_unsupported_or_damaged_project_lock_before_delivery_and_maintenance() {
     let fixture = Fixture::new();
     let project = &fixture.project;
-    fs::write(project.join(LOCK), PLUGIN_LOCK).unwrap();
+    let damaged = format!(
+        "{}{DAMAGED_PLUGIN_RECORDS}",
+        fs::read_to_string(project.join(LOCK)).unwrap().replacen(
+            "schema_version: 1",
+            "schema_version: 2",
+            1
+        ),
+    );
     let global_manifest = fixture.home.join(".skm/skills.yaml");
     let settings = fixture.home.join(".skm/config.yaml");
     let previous_settings = fs::read(&settings).unwrap();
-    for args in [
-        &["install", "--yes"][..],
-        &["install", "--json"],
-        &["check"],
-        &["list"],
-        &["init", "--non-interactive", "--name", "edited"],
-        &["add", "new", "--path", "local", "--yes"],
-        &["remove", "sample", "--yes"],
-        &["skill", "use", "sample@2.0.0", "--yes"],
-        &["skill", "outdated", "--refresh"],
-        &["skill", "upgrade", "sample", "--yes"],
-        &["skill", "upgrade", "--all", "--yes"],
-        &["config", "set", "name", "edited"],
-        &["config", "unset", "name", "--yes"],
-        &["config", "reset", "--yes"],
-        &["clean", "symlinks", "--all", "--yes"],
-        &["clean", "reset", "--symlinks", "--yes"],
-        &["dev", "link", "local", "--force"],
-        &["dev", "unlink", "sample", "--yes"],
+    for (lock, reason) in [
+        (UNSUPPORTED_LOCK, "unsupported lockfile schema"),
+        (
+            damaged.as_str(),
+            "Missing verified plugin ownership evidence",
+        ),
     ] {
-        fixture.refuses(args, "unsupported lockfile schema");
-        assert_scope(project, &project.join(LINK), PLUGIN_LOCK);
-        assert_eq!(fs::read_to_string(&global_manifest).unwrap(), MANIFEST);
-        assert_eq!(fs::read(&settings).unwrap(), previous_settings);
-        assert_eq!(
-            fs::read_link(fixture.home.join(LINK)).unwrap(),
-            fixture.home.join(".skm/local")
-        );
-        assert!(!fixture.home.join(".skm").join(LOCK).exists());
+        fs::write(project.join(LOCK), lock).unwrap();
+        for args in [
+            &["install", "--yes"][..],
+            &["install", "--json"],
+            &["check"],
+            &["list"],
+            &["init", "--non-interactive", "--name", "edited"],
+            &["add", "new", "--path", "local", "--yes"],
+            &["remove", "sample", "--yes"],
+            &["skill", "use", "sample@2.0.0", "--yes"],
+            &["skill", "outdated", "--refresh"],
+            &["skill", "upgrade", "sample", "--yes"],
+            &["skill", "upgrade", "--all", "--yes"],
+            &["config", "set", "name", "edited"],
+            &["config", "unset", "name", "--yes"],
+            &["config", "reset", "--yes"],
+            &["clean", "symlinks", "--all", "--yes"],
+            &["clean", "reset", "--symlinks", "--yes"],
+            &["dev", "link", "local", "--force"],
+            &["dev", "unlink", "sample", "--yes"],
+        ] {
+            fixture.refuses(args, reason);
+            assert_scope(project, &project.join(LINK), lock);
+            assert_eq!(fs::read_to_string(&global_manifest).unwrap(), MANIFEST);
+            assert_eq!(fs::read(&settings).unwrap(), previous_settings);
+            assert_eq!(
+                fs::read_link(fixture.home.join(LINK)).unwrap(),
+                fixture.home.join(".skm/local")
+            );
+            assert!(!fixture.home.join(".skm").join(LOCK).exists());
+        }
     }
 }
 
@@ -120,18 +157,28 @@ fn protects_the_selected_scope_and_preflights_both_scopes_for_link_reset() {
     let global = fixture.home.join(".skm");
     let ordinary_lock = fs::read_to_string(project.join(LOCK)).unwrap();
 
-    fs::write(global.join(LOCK), PLUGIN_LOCK).unwrap();
-    for args in [
-        &["install", "--global", "--yes"][..],
-        &["check", "--global"],
-        &["list", "--global"],
-        &["remove", "sample", "--global", "--yes"],
-        &["skill", "outdated", "--global", "--refresh"],
-        &["clean", "reset", "--symlinks", "--yes"],
+    let damaged = format!("schema_version: 2\nkind: skills\n{DAMAGED_PLUGIN_RECORDS}")
+        .replace("scope: project", "scope: user");
+    for (lock, reason) in [
+        (
+            damaged.as_str(),
+            "Missing verified plugin ownership evidence",
+        ),
+        (UNSUPPORTED_LOCK, "unsupported lockfile schema"),
     ] {
-        fixture.refuses(args, "unsupported lockfile schema");
-        assert_scope(&global, &fixture.home.join(LINK), PLUGIN_LOCK);
-        assert_scope(project, &project.join(LINK), &ordinary_lock);
+        fs::write(global.join(LOCK), lock).unwrap();
+        for args in [
+            &["install", "--global", "--yes"][..],
+            &["check", "--global"],
+            &["list", "--global"],
+            &["remove", "sample", "--global", "--yes"],
+            &["skill", "outdated", "--global", "--refresh"],
+            &["clean", "reset", "--symlinks", "--yes"],
+        ] {
+            fixture.refuses(args, reason);
+            assert_scope(&global, &fixture.home.join(LINK), lock);
+            assert_scope(project, &project.join(LINK), &ordinary_lock);
+        }
     }
     fixture.success(&["install", "--yes"]);
     fixture.success(&[
@@ -143,7 +190,7 @@ fn protects_the_selected_scope_and_preflights_both_scopes_for_link_reset() {
         "--yes",
     ]);
     fixture.success(&["clean", "reset", "--cache", "--yes"]);
-    assert_scope(&global, &fixture.home.join(LINK), PLUGIN_LOCK);
+    assert_scope(&global, &fixture.home.join(LINK), UNSUPPORTED_LOCK);
 
     let global_manifest = global.join("skills.yaml");
     fs::remove_file(&global_manifest).unwrap();
@@ -152,23 +199,26 @@ fn protects_the_selected_scope_and_preflights_both_scopes_for_link_reset() {
         "unsupported lockfile schema",
     );
     assert!(!global_manifest.exists());
-    assert_eq!(fs::read_to_string(global.join(LOCK)).unwrap(), PLUGIN_LOCK);
+    assert_eq!(
+        fs::read_to_string(global.join(LOCK)).unwrap(),
+        UNSUPPORTED_LOCK
+    );
     assert_scope(project, &project.join(LINK), &ordinary_lock);
     fs::write(global_manifest, MANIFEST).unwrap();
 
     fs::remove_file(global.join(LOCK)).unwrap();
-    fs::write(project.join(LOCK), PLUGIN_LOCK).unwrap();
+    fs::write(project.join(LOCK), UNSUPPORTED_LOCK).unwrap();
     fixture.success(&["install", "--global", "--yes"]);
     fixture.success(&["check", "--global"]);
     fixture.success(&["list", "--global"]);
     fixture.success(&["remove", "sample", "--global", "--yes"]);
     assert!(!fixture.home.join(LINK).is_symlink());
     assert!(!global.join(LOCK).exists());
-    assert_scope(project, &project.join(LINK), PLUGIN_LOCK);
+    assert_scope(project, &project.join(LINK), UNSUPPORTED_LOCK);
 }
 
 #[test]
-fn requires_schema_one_and_rejects_downgraded_plugin_metadata() {
+fn validates_lock_envelopes_and_rejects_downgraded_plugin_metadata() {
     let fixture = Fixture::new();
     let project = &fixture.project;
     let lock = project.join(LOCK);
@@ -192,6 +242,10 @@ fn requires_schema_one_and_rejects_downgraded_plugin_metadata() {
             "unsupported lockfile schema",
         ),
         (
+            valid.replace("schema_version: 1", "schema_version: -1"),
+            "integer schema_version",
+        ),
+        (
             valid.replace("kind: skills", "kind: other"),
             "unsupported skills.lock.yaml kind",
         ),
@@ -206,6 +260,10 @@ fn requires_schema_one_and_rejects_downgraded_plugin_metadata() {
         (
             format!("{valid}plugins: []\n"),
             "must not contain plugin state",
+        ),
+        (
+            format!("{valid}{DAMAGED_PLUGIN_RECORDS}"),
+            "Restore a trusted plugin-aware lock backup",
         ),
     ] {
         fs::write(&lock, &contents).unwrap();
@@ -264,14 +322,17 @@ fn bootstrap_and_settings_reset_cannot_recreate_a_missing_user_manifest_with_plu
         fs::remove_file(&manifest).unwrap();
         fs::remove_dir_all(global.join("cache")).unwrap();
         fs::write(&settings, settings_before).unwrap();
-        fs::write(global.join(LOCK), PLUGIN_LOCK).unwrap();
+        fs::write(global.join(LOCK), UNSUPPORTED_LOCK).unwrap();
 
         fixture.refuses(args, "unsupported lockfile schema");
 
         assert!(!manifest.exists(), "{args:?}");
         assert!(!global.join("cache").exists(), "{args:?}");
         assert_eq!(fs::read_to_string(settings).unwrap(), settings_before);
-        assert_eq!(fs::read_to_string(global.join(LOCK)).unwrap(), PLUGIN_LOCK);
+        assert_eq!(
+            fs::read_to_string(global.join(LOCK)).unwrap(),
+            UNSUPPORTED_LOCK
+        );
         assert_eq!(
             fs::read_link(fixture.home.join(LINK)).unwrap(),
             global.join("local")
@@ -293,7 +354,7 @@ skills:
   - {name: sample/starter, kind: bundle, source: local}
 ";
     fs::write(project.join("skills.yaml"), manifest).unwrap();
-    fs::write(project.join(LOCK), PLUGIN_LOCK).unwrap();
+    fs::write(project.join(LOCK), UNSUPPORTED_LOCK).unwrap();
     let cache = fixture.home.join(".skm/cache/registries/local");
 
     fixture.refuses(
@@ -309,7 +370,10 @@ skills:
         fs::read_to_string(project.join("skills.yaml")).unwrap(),
         manifest
     );
-    assert_eq!(fs::read_to_string(project.join(LOCK)).unwrap(), PLUGIN_LOCK);
+    assert_eq!(
+        fs::read_to_string(project.join(LOCK)).unwrap(),
+        UNSUPPORTED_LOCK
+    );
     assert_eq!(
         fs::read_link(project.join(LINK)).unwrap(),
         project.join("local")
