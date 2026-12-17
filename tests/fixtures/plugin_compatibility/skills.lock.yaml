@@ -1,0 +1,15 @@
+schema_version: 1
+kind: skills
+project: Plugin compatibility
+agents:
+- codex
+skills:
+- name: compatibility
+  version: 1.2.3
+  source: local
+  path: ./skill
+outputs:
+- path: .agents/skills/compatibility
+  skill: compatibility
+  agents:
+  - codex
