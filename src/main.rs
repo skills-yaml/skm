@@ -695,10 +695,16 @@ fn main() {
                 | Commands::Clean(CleanCommands::Reset { all: true, .. })
         );
     let install = matches!(&cli.command, Commands::Install { .. });
-    if !read_only_startup && !recovery && !install {
-        if let Err(e) = ensure_global_env() {
-            eprintln!("Error: cannot initialize SKM user state: {e}");
+    if !read_only_startup && !recovery {
+        if let Err(error) = preflight_startup_locks(&cli.command) {
+            eprintln!("Error: {error}");
             std::process::exit(1);
+        }
+        if !install {
+            if let Err(e) = ensure_global_env() {
+                eprintln!("Error: cannot initialize SKM user state: {e}");
+                std::process::exit(1);
+            }
         }
     }
 
@@ -714,6 +720,45 @@ fn main() {
         eprintln!("Error: {}", e);
         std::process::exit(1);
     }
+}
+
+fn preflight_startup_locks(command: &Commands) -> Result<(), Box<dyn std::error::Error>> {
+    // Bootstrap can create the user manifest before a command reaches its own
+    // preflight. Guard the selected delivery scopes before that first write.
+    let scopes: &[bool] = match command {
+        Commands::Init { global, .. }
+        | Commands::Install { global, .. }
+        | Commands::Add { global, .. }
+        | Commands::Remove { global, .. }
+        | Commands::List { global }
+        | Commands::Check { global }
+        | Commands::Skill(
+            SkillCommands::Use { global, .. }
+            | SkillCommands::Upgrade { global, .. }
+            | SkillCommands::Outdated {
+                global,
+                refresh: true,
+                ..
+            },
+        )
+        | Commands::Clean(CleanCommands::Symlinks { global, .. })
+        | Commands::Dev(DevCommands::Link { global, .. } | DevCommands::Unlink { global, .. }) => {
+            std::slice::from_ref(global)
+        }
+        Commands::Config(
+            ConfigCommands::Set { global: false, .. }
+            | ConfigCommands::Unset { global: false, .. }
+            | ConfigCommands::Reset { project: true, .. },
+        ) => &[false],
+        Commands::Clean(CleanCommands::Reset { symlinks: true, .. }) => &[false, true],
+        _ => return Ok(()),
+    };
+    let current_dir = env::current_dir()?;
+    for &global in scopes {
+        let scope = ManifestScope::select(global, &current_dir)?;
+        installer::preflight_lock(&scope.root, None)?;
+    }
+    Ok(())
 }
 
 fn is_legacy_updater_version_probe(args: &[OsString], no_update_check: Option<&OsStr>) -> bool {
@@ -803,6 +848,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             let scope = ManifestScope::select(global, &current_dir)?;
+            installer::preflight_lock(&scope.root, None)?;
             let mut document = wizard::Document::load_for_scope(
                 &scope.path,
                 name.as_deref(),
@@ -871,6 +917,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let config: SkillsConfig = serde_yaml::from_slice(&manifest)?;
             validate_config(&config)?;
             validate_manifest_scope(&config, global)?;
+            installer::preflight_delivery_lock(&config, &scope.root)?;
             if !config.plugins.is_empty() {
                 return plugin::report_install_preflight(&config, global, json);
             }
@@ -1031,6 +1078,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let config = load_config_for_scope(&scope.path, global)?;
             validate_config(&config)?;
             validate_manifest_scope(&config, global)?;
+            installer::preflight_delivery_lock(&config, &scope.root)?;
             if config.toolkit.is_none() && !config.skills.is_empty() {
                 linker::require_skill_targets(&config.agents, &scope.root, global)?;
             }
@@ -1428,6 +1476,7 @@ fn check_skills(
     let config = load_config_for_scope(config_path, global)?;
     validate_config(&config)?;
     validate_manifest_scope(&config, global)?;
+    installer::preflight_delivery_lock(&config, current_dir)?;
     if config.toolkit.is_none() && !config.skills.is_empty() {
         linker::require_skill_targets(&config.agents, current_dir, global)?;
     }
@@ -1542,6 +1591,7 @@ fn add_registry_item(
     }
     let config = load_config_for_scope(config_path, global)?;
     validate_manifest_scope(&config, global)?;
+    installer::preflight_lock(project_root, None)?;
     let source = if path.is_none() {
         Some(source.unwrap_or(config_manager::BaseConfig::load()?.default_registry))
     } else {
@@ -1606,6 +1656,8 @@ where
 {
     let config = load_config_for_scope(config_path, global)?;
     validate_manifest_scope(&config, global)?;
+    let root = config_path.parent().unwrap_or_else(|| Path::new("."));
+    let previous_lock = installer::preflight_lock(root, None)?;
     let original = std::fs::read(config_path)?;
     let mut config = load_config_for_scope(config_path, global)?;
     if std::fs::read(config_path)? != original {
@@ -1690,6 +1742,9 @@ where
     staged.as_file().sync_all()?;
     if std::fs::read(config_path)? != original {
         return Err("skills.yaml changed after add planning; retry".into());
+    }
+    if installer::read_regular_optional(&root.join(installer::LOCKFILE_NAME))? != previous_lock {
+        return Err("skills.lock.yaml changed after add planning; retry".into());
     }
     staged.persist(config_path)?;
     eprintln!(

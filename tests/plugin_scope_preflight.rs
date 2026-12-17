@@ -19,6 +19,7 @@ plugins:
       ref: plugin/workspace/toolkit/v1.2.3
 ";
 const LOCK: &str = "schema_version: 1\nkind: skills\nproject: fixture\n";
+const SCHEMA_TWO: &str = "schema_version: 2\nkind: skills\nplugins: []\n";
 const AGENTS: &[&str] = &[
     "cursor",
     "gemini-cli",
@@ -166,6 +167,9 @@ fn reports_each_supported_agent_in_both_scopes_without_mutating_or_executing() {
     ] {
         fs::write(fixture.manifest(global), MANIFEST).unwrap();
         fs::write(fixture.manifest(!global), "name: [malformed").unwrap();
+        if global {
+            fs::write(fixture.project.join("skills.lock.yaml"), SCHEMA_TWO).unwrap();
+        }
         let output = fixture.incomplete_install(global, "--json");
         let json: Value = serde_json::from_slice(&output.stdout).unwrap();
         let plugins = json["plugins"].as_array().unwrap();
@@ -249,4 +253,19 @@ fn no_plugin_targets_still_prevent_delivery_and_user_bootstrap() {
     let output = fixture.incomplete_install(false, "--yes");
     assert!(String::from_utf8_lossy(&output.stderr).contains("at least one plugin-capable agent"));
     assert!(!fixture.home.join(".skm").exists());
+}
+
+#[test]
+fn validates_the_selected_lock_before_reporting_scope_results() {
+    let fixture = Fixture::new();
+    for global in [false, true] {
+        let manifest = fixture.manifest(global);
+        fs::write(&manifest, MANIFEST).unwrap();
+        fs::write(manifest.with_file_name("skills.lock.yaml"), SCHEMA_TWO).unwrap();
+        for mode in ["--yes", "--dry-run", "--json"] {
+            let output = fixture.incomplete_install(global, mode);
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported lockfile schema"));
+        }
+    }
 }
