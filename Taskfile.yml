@@ -95,6 +95,12 @@ tasks:
       - cargo test --test command_layout cache_refresh -- --test-threads=1
       - cargo test --test command_contract -- --test-threads=1
 
+  test:plugins:
+    desc: Test plugin manifest identity and target validation
+    cmds:
+      - cargo test --bin skm config::tests::plugin -- --test-threads=1
+      - cargo test --test plugin_manifest -- --test-threads=1
+
   test:toolkit:
     desc: Test toolkit installation, lockfile ownership, and adapter contracts
     cmds:

@@ -1,4 +1,4 @@
-use crate::config::SkillsConfig;
+use crate::config::{validate_plugin_declarations, PluginSpec, SkillsConfig};
 use crate::config_manager::{get_base_config_path, BaseConfig};
 use serde_yaml::Value;
 use std::fs;
@@ -726,6 +726,17 @@ fn validate_config_structure(
                                 .into());
                             }
                         }
+                    }
+                }
+
+                if let Some(plugins) = map.get("plugins") {
+                    let plugins: Vec<PluginSpec> = serde_yaml::from_value(plugins.clone())?;
+                    if !plugins.is_empty() {
+                        let agents = match map.get("agents") {
+                            Some(agents) => serde_yaml::from_value(agents.clone())?,
+                            None => Vec::new(),
+                        };
+                        validate_plugin_declarations(&plugins, &agents)?;
                     }
                 }
             } else {

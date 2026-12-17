@@ -227,9 +227,11 @@ pub(crate) fn validate_base_value(value: &serde_yaml::Value, path: &Path) -> Con
 }
 
 fn validate_manifest(content: &str, path: &Path) -> ConfigResult<()> {
-    serde_yaml::from_str::<crate::config::SkillsConfig>(content)
+    let config = serde_yaml::from_str::<crate::config::SkillsConfig>(content)
         .map_err(|error| format!("Invalid skills manifest in {}: {}", path.display(), error))?;
-    Ok(())
+    config
+        .validate_plugins()
+        .map_err(|error| format!("Invalid skills manifest in {}: {}", path.display(), error).into())
 }
 
 // Publish a complete file without ever replacing a concurrent creator's file.

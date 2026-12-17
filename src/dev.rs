@@ -537,6 +537,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         mock_config

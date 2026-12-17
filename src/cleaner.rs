@@ -1261,6 +1261,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(temp.join("skills.yaml")).unwrap();
@@ -1421,6 +1422,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         BaseConfig::new().save().unwrap();
@@ -1465,6 +1467,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         BaseConfig::new().save().unwrap();
@@ -1510,6 +1513,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(temp.join("skills.yaml")).unwrap();
@@ -1658,6 +1662,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(temp.join("skills.yaml")).unwrap();
@@ -1715,6 +1720,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         let project_config_path = temp.join("skills.yaml");

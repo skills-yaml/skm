@@ -1481,6 +1481,7 @@ fn check_skills(
 
 fn validate_config(config: &SkillsConfig) -> Result<(), Box<dyn std::error::Error>> {
     linker::validate_agents(&config.agents)?;
+    config.validate_plugins()?;
 
     for skill in &config.skills {
         linker::validate_skill_name(&skill.name)?;
@@ -2145,6 +2146,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         }
         .save_to_file(&manifest)
@@ -2216,6 +2218,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         }
         .save_to_file(&config_path)
@@ -2309,6 +2312,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(&config_path).unwrap();
@@ -2457,6 +2461,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         }
         .save_to_file(&config_path)
@@ -2555,6 +2560,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         BaseConfig {
@@ -2666,6 +2672,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         }
         .save_to_file(&config_path)
@@ -2777,6 +2784,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         }
         .save_to_file(&config_path)
@@ -2861,6 +2869,7 @@ mod search_cli_tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(&config_path).unwrap();

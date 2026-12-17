@@ -282,7 +282,7 @@ fn semver_parts(version: &str) -> Result<(u64, u64, u64), Box<dyn std::error::Er
     ))
 }
 
-fn valid_id(id: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn valid_id(id: &str) -> Result<(), Box<dyn std::error::Error>> {
     if id.is_empty()
         || id.starts_with('-')
         || id.ends_with('-')
