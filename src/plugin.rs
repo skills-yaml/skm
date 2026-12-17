@@ -80,3 +80,6 @@ pub(crate) fn report_install_preflight(
     }
     Err("Plugin installation incomplete".into())
 }
+
+#[allow(dead_code)] // Consumed by T6 plugin engine
+pub(crate) mod delivery;
