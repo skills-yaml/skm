@@ -1,4 +1,5 @@
 use crate::config::SkillsConfig;
+use crate::installer::{parse_lock, read_regular_optional, LegacyLockKind, LOCKFILE_NAME};
 use crate::linker;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -8,7 +9,6 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
-const LOCKFILE_NAME: &str = "skills.lock.yaml";
 const TRANSACTION_PATH: &str = ".skm/transactions/current";
 const ADAPTER_VERSION: &str = "2.0.0";
 
@@ -176,6 +176,7 @@ struct ResolvedPlan {
     lock: SkillsLock,
     lock_bytes: Vec<u8>,
     previous_lock: Option<SkillsLock>,
+    previous_lock_bytes: Option<Vec<u8>>,
     desired: Vec<DesiredOutput>,
     removals: Vec<LockedOutput>,
 }
@@ -220,7 +221,7 @@ pub fn check(config: &SkillsConfig, project_root: &Path) -> Result<(), Box<dyn s
 }
 
 pub fn list(project_root: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(lock) = load_previous_lock(project_root)? else {
+    let Some((lock, _)) = load_previous_lock(project_root)? else {
         println!("Toolkit: not installed (no {LOCKFILE_NAME})");
         return Ok(());
     };
@@ -262,6 +263,10 @@ fn build_plan(
         return Err("stale SKM transaction detected; no writes were attempted".into());
     }
     validate_managed_parent(project_root, Path::new(TRANSACTION_PATH))?;
+    let (previous_lock, previous_lock_bytes) = match load_previous_lock(project_root)? {
+        Some((lock, bytes)) => (Some(lock), Some(bytes)),
+        None => (None, None),
+    };
     let selection = config
         .toolkit
         .as_ref()
@@ -402,7 +407,6 @@ fn build_plan(
         }
     }
 
-    let previous_lock = load_previous_lock(project_root)?;
     if let Some(lock) = &previous_lock {
         for output in &lock.outputs {
             let path = project_root.join(&output.path);
@@ -528,10 +532,9 @@ fn build_plan(
             });
         }
     }
-    let lock_path = project_root.join(LOCKFILE_NAME);
-    if fs::read(&lock_path).ok().as_deref() != Some(lock_bytes.as_slice()) {
+    if previous_lock_bytes.as_deref() != Some(lock_bytes.as_slice()) {
         actions.push(PlanAction {
-            action: if lock_path.exists() {
+            action: if previous_lock_bytes.is_some() {
                 "replace".to_string()
             } else {
                 "create".to_string()
@@ -560,6 +563,7 @@ fn build_plan(
         lock,
         lock_bytes,
         previous_lock,
+        previous_lock_bytes,
         desired,
         removals,
     })
@@ -1179,6 +1183,10 @@ fn apply_plan(
     resolved: ResolvedPlan,
     fail_after: Option<usize>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let lock_path = project_root.join(LOCKFILE_NAME);
+    if read_regular_optional(&lock_path)? != resolved.previous_lock_bytes {
+        return Err("skills.lock.yaml changed after toolkit planning; retry".into());
+    }
     if resolved.public.actions.is_empty() {
         return Ok(());
     }
@@ -1226,13 +1234,19 @@ fn apply_plan(
             maybe_fail(operation_count, fail_after)?;
         }
 
-        let lock_path = project_root.join(LOCKFILE_NAME);
-        if fs::read(&lock_path).ok().as_deref() != Some(resolved.lock_bytes.as_slice()) {
-            if path_exists(&lock_path) {
+        let changed =
+            resolved.previous_lock_bytes.as_deref() != Some(resolved.lock_bytes.as_slice());
+        let temporary = transaction.join("new-skills.lock.yaml");
+        if changed {
+            fs::write(&temporary, &resolved.lock_bytes)?;
+        }
+        if read_regular_optional(&lock_path)? != resolved.previous_lock_bytes {
+            return Err("skills.lock.yaml changed during toolkit installation; retry".into());
+        }
+        if changed {
+            if resolved.previous_lock_bytes.is_some() {
                 backup_path(&lock_path, project_root, &backup_root, &mut moved)?;
             }
-            let temporary = transaction.join("new-skills.lock.yaml");
-            fs::write(&temporary, &resolved.lock_bytes)?;
             fs::rename(&temporary, &lock_path)?;
             created.push(lock_path);
         }
@@ -1378,25 +1392,23 @@ fn cleanup_transaction_parents(project_root: &Path, skm_existed: bool, transacti
     }
 }
 
+type PreviousLock = (SkillsLock, Vec<u8>);
+
 fn load_previous_lock(
     project_root: &Path,
-) -> Result<Option<SkillsLock>, Box<dyn std::error::Error>> {
-    let path = project_root.join(LOCKFILE_NAME);
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err("skills.lock.yaml must not be a symlink".into())
-        }
-        Ok(metadata) if !metadata.is_file() => {
-            return Err("skills.lock.yaml must be a regular file".into())
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    }
-    let lock: SkillsLock = serde_yaml::from_slice(&fs::read(path)?)?;
-    if lock.schema_version != 1 {
-        return Err(format!("unsupported lockfile schema: {}", lock.schema_version).into());
-    }
+) -> Result<Option<PreviousLock>, Box<dyn std::error::Error>> {
+    let Some(bytes) = read_regular_optional(&project_root.join(LOCKFILE_NAME))? else {
+        return Ok(None);
+    };
+    let lock = decode_lock(parse_lock(&bytes, LegacyLockKind::Toolkit)?)?;
+    Ok(Some((lock, bytes)))
+}
+
+pub(crate) fn decode_lock(
+    lock: serde_yaml::Value,
+) -> Result<SkillsLock, Box<dyn std::error::Error>> {
+    let lock: SkillsLock = serde_yaml::from_value(lock)
+        .map_err(|error| format!("Invalid legacy toolkit lockfile: {error}"))?;
     let mut seen: Vec<&Path> = Vec::new();
     for output in &lock.outputs {
         validate_locked_output(output)?;
@@ -1420,7 +1432,7 @@ fn load_previous_lock(
         }
         seen.push(path);
     }
-    Ok(Some(lock))
+    Ok(lock)
 }
 
 fn validate_locked_output(output: &LockedOutput) -> Result<(), Box<dyn std::error::Error>> {
@@ -1671,6 +1683,49 @@ mod tests {
             metadata: Default::default(),
         };
         (temp, config)
+    }
+
+    #[test]
+    fn plugin_lock_guard_refuses_plugin_or_conflicting_kind_in_legacy_toolkit_lock() {
+        let (temp, config) = fixture();
+        let root = temp.path();
+        apply_plan(root, build_plan(&config, root).unwrap(), None).unwrap();
+        let lock_path = root.join(LOCKFILE_NAME);
+        let before = fs::read_to_string(&lock_path).unwrap();
+        let link = root.join(".agents/skills/write-spec");
+        let target = fs::read_link(&link).unwrap();
+        for (contents, reason) in [
+            (
+                format!("{before}plugins: []\n"),
+                "must not contain plugin state",
+            ),
+            (format!("{before}kind: skills\n"), "not a toolkit lockfile"),
+            (
+                before.replace("schema_version: 1", "schema_version: 2"),
+                "unsupported lockfile schema",
+            ),
+        ] {
+            fs::write(&lock_path, &contents).unwrap();
+            let error = build_plan(&config, root).err().unwrap().to_string();
+            assert!(error.contains(reason), "{error}");
+            assert_eq!(fs::read_to_string(&lock_path).unwrap(), contents);
+            assert_eq!(fs::read_link(&link).unwrap(), target);
+        }
+    }
+
+    #[test]
+    fn plugin_lock_guard_refuses_substituted_lock_before_applying_toolkit_plan() {
+        let (temp, config) = fixture();
+        let root = temp.path();
+        let lock_path = root.join(LOCKFILE_NAME);
+        let plan = build_plan(&config, root).unwrap();
+        let substituted = b"schema_version: 2\nplugins: []\n";
+        fs::write(&lock_path, substituted).unwrap();
+        let error = apply_plan(root, plan, None).unwrap_err().to_string();
+        assert!(error.contains("changed after toolkit planning"), "{error}");
+        assert_eq!(fs::read(lock_path).unwrap(), substituted);
+        assert!(!root.join(".agents").exists());
+        assert!(!root.join(TRANSACTION_PATH).exists());
     }
 
     #[test]

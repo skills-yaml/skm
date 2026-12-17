@@ -139,6 +139,7 @@ impl Document {
             return Ok(false);
         }
         let parent = self.path.parent().unwrap_or(Path::new("."));
+        let previous_lock = crate::installer::preflight_lock(parent, None)?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         if self.exists() {
             temporary
@@ -148,6 +149,11 @@ impl Document {
         temporary.write_all(self.preview()?.as_bytes())?;
         temporary.as_file().sync_all()?;
         self.check_unchanged()?;
+        if crate::installer::read_regular_optional(&parent.join(crate::installer::LOCKFILE_NAME))?
+            != previous_lock
+        {
+            return Err("skills.lock.yaml changed during configuration editing; retry".into());
+        }
         if self.exists() {
             temporary.persist(&self.path)?;
         } else {
@@ -414,6 +420,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&document.path).unwrap(), preview);
         let saved: Value = serde_yaml::from_str(&preview).unwrap();
         assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn protected_lock_appearing_after_load_blocks_changed_draft_save() {
+        let (dir, mut document) = existing();
+        document.value["name"] = Value::String("draft".into());
+        let lock = dir.path().join(crate::installer::LOCKFILE_NAME);
+        let contents = b"schema_version: 2\nplugins: []\n";
+        fs::write(&lock, contents).unwrap();
+
+        let error = document.save(false).unwrap_err().to_string();
+
+        assert!(error.contains("unsupported lockfile schema"), "{error}");
+        assert_eq!(fs::read_to_string(&document.path).unwrap(), EXISTING);
+        assert_eq!(fs::read(lock).unwrap(), contents);
     }
 
     #[test]
