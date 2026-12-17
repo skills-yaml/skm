@@ -188,11 +188,9 @@ pub(crate) fn validate_plugin_declarations(
     plugins: &[PluginSpec],
     manifest_agents: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if plugins.is_empty() {
-        return Ok(());
+    if !plugins.is_empty() {
+        crate::linker::validate_agents(manifest_agents)?;
     }
-    crate::linker::validate_agents(manifest_agents)?;
-
     let mut targets = HashSet::new();
     for plugin in plugins {
         let namespace = plugin.validate_pin()?;
