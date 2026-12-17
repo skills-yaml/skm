@@ -90,6 +90,7 @@ fn rejects_unsupported_project_lock_before_delivery_and_maintenance() {
         &["add", "new", "--path", "local", "--yes"],
         &["remove", "sample", "--yes"],
         &["skill", "use", "sample@2.0.0", "--yes"],
+        &["skill", "outdated", "--refresh"],
         &["skill", "upgrade", "sample", "--yes"],
         &["skill", "upgrade", "--all", "--yes"],
         &["config", "set", "name", "edited"],
@@ -125,6 +126,7 @@ fn protects_the_selected_scope_and_preflights_both_scopes_for_link_reset() {
         &["check", "--global"],
         &["list", "--global"],
         &["remove", "sample", "--global", "--yes"],
+        &["skill", "outdated", "--global", "--refresh"],
         &["clean", "reset", "--symlinks", "--yes"],
     ] {
         fixture.refuses(args, "unsupported lockfile schema");

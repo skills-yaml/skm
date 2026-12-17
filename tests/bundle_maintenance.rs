@@ -832,10 +832,27 @@ fn outdated_refresh_preserves_project_relative_bundle_registry() {
     let fixture = Fixture::new();
     fs::write(fixture.registry.join("skills/acme/manifest.yaml"), "schema_version: 2\nnamespace: acme\npackages: {alpha: 1.0.0, helper: 1.0.0}\nbundles: {starter: {packages: [alpha]}, other: {packages: [helper]}}\nbundle_versions:\n  starter:\n    1.0.0: {alpha: 1.0.0}\n    2.0.0: {alpha: 1.0.0}\n").unwrap();
     fixture.commit();
-    fs::remove_dir_all(fixture.home.join(".skm/cache/registries/local")).unwrap();
+    let cache = fixture.home.join(".skm/cache");
+    fs::remove_dir_all(&cache).unwrap();
     let manifest = "name: fixture\nregistries: {local: ../registry}\nagents: [codex]\nskills:\n  - {name: acme/starter, kind: bundle, version: 1.0.0, source: local}\n";
     fs::write(fixture.project.join("skills.yaml"), manifest).unwrap();
-    let result = fixture.skm(&["skill", "outdated", "acme/starter", "--refresh"]);
+    let args = ["skill", "outdated", "acme/starter", "--refresh"];
+    let lock = fixture.project.join("skills.lock.yaml");
+    let contents = "schema_version: 2\nkind: skills\nplugins: []\n";
+    fs::write(&lock, contents).unwrap();
+    let result = fixture.command(&args);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(stderr.contains("unsupported lockfile schema"), "{stderr}");
+    assert!(!cache.exists());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), contents);
+    assert_eq!(
+        fs::read_to_string(fixture.project.join("skills.yaml")).unwrap(),
+        manifest
+    );
+    fs::remove_file(lock).unwrap();
+
+    let result = fixture.skm(&args);
     assert!(String::from_utf8_lossy(&result.stdout).contains("1.0.0 -> 2.0.0"));
     assert_eq!(
         fs::read_to_string(fixture.project.join("skills.yaml")).unwrap(),
