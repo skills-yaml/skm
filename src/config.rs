@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -75,6 +75,148 @@ impl SkillSpec {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSpec {
+    pub name: String,
+    pub version: String,
+    pub source: PluginSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSource {
+    pub marketplace: String,
+    pub path: String,
+    pub r#ref: String,
+}
+
+impl PluginSpec {
+    pub(crate) fn validate_pin(&self) -> Result<&str, Box<dyn std::error::Error>> {
+        if self.source.marketplace != "skills-yaml/registry" {
+            return Err(format!(
+                "Plugin '{}' requires the skills-yaml/registry marketplace",
+                self.name
+            )
+            .into());
+        }
+        if self.name.len() > 64 || crate::linker::valid_id(&self.name).is_err() {
+            return Err(format!("Invalid plugin ID '{}'", self.name).into());
+        }
+        if !valid_plugin_version(&self.version) {
+            return Err(
+                format!("Plugin '{}' requires an exact Registry version", self.name).into(),
+            );
+        }
+
+        let (namespace, _) = self
+            .source
+            .path
+            .strip_prefix("plugins/")
+            .and_then(|path| path.split_once('/'))
+            .ok_or("Plugin source path must be plugins/<namespace>/<id>/v<version>")?;
+        if crate::linker::valid_id(namespace).is_err() {
+            return Err(format!("Invalid plugin namespace '{namespace}'").into());
+        }
+        let release = format!("{namespace}/{}/v{}", self.name, self.version);
+        if self.source.path != format!("plugins/{release}") {
+            return Err(format!(
+                "Plugin '{}' source path must match its name and version",
+                self.name
+            )
+            .into());
+        }
+        if self.source.r#ref != format!("plugin/{release}") {
+            return Err(format!(
+                "Plugin '{}' source ref must match its release tag",
+                self.name
+            )
+            .into());
+        }
+        Ok(namespace)
+    }
+}
+
+// Match the Registry's SEMVER_PATTERN, without imposing an integer size limit.
+pub(crate) fn valid_plugin_version(version: &str) -> bool {
+    fn number(value: &str) -> bool {
+        !value.is_empty()
+            && (value == "0" || !value.starts_with('0'))
+            && value.bytes().all(|byte| byte.is_ascii_digit())
+    }
+
+    fn identifier(value: &str) -> bool {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    }
+
+    let (version, build) = version
+        .split_once('+')
+        .map_or((version, None), |(version, build)| (version, Some(build)));
+    let (core, prerelease) = version
+        .split_once('-')
+        .map_or((version, None), |(core, prerelease)| {
+            (core, Some(prerelease))
+        });
+    let mut parts = core.split('.');
+    [parts.next(), parts.next(), parts.next()]
+        .into_iter()
+        .all(|part| part.is_some_and(number))
+        && parts.next().is_none()
+        && prerelease.is_none_or(|value| {
+            value.split('.').all(|part| {
+                identifier(part)
+                    && (number(part)
+                        || part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-'))
+            })
+        })
+        && build.is_none_or(|value| value.split('.').all(identifier))
+}
+
+pub(crate) fn supports_plugins(agent: &str) -> bool {
+    matches!(
+        agent,
+        "claude" | "codex" | "copilot" | "antigravity" | "gemini-cli" | "cursor"
+    )
+}
+
+pub(crate) fn validate_plugin_declarations(
+    plugins: &[PluginSpec],
+    manifest_agents: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !plugins.is_empty() {
+        crate::linker::validate_agents(manifest_agents)?;
+    }
+    let mut targets = HashSet::new();
+    for plugin in plugins {
+        let namespace = plugin.validate_pin()?;
+        for agent in plugin.agents.as_deref().unwrap_or(manifest_agents) {
+            if !supports_plugins(agent) {
+                if plugin.agents.is_some() {
+                    return Err(format!(
+                        "Plugin '{}' does not support agent '{agent}'",
+                        plugin.name
+                    )
+                    .into());
+                }
+                continue;
+            }
+            if !targets.insert((namespace, plugin.name.as_str(), agent.as_str())) {
+                return Err(format!(
+                    "Duplicate plugin target '{namespace}/{}' for '{agent}'",
+                    plugin.name
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SkillsConfig {
     pub name: String,
@@ -92,6 +234,8 @@ pub struct SkillsConfig {
     pub bundles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<PluginSpec>,
     /// Publisher-owned configuration is retained without interpretation.
     #[serde(flatten)]
     pub metadata: BTreeMap<String, serde_yaml::Value>,
@@ -106,7 +250,12 @@ impl SkillsConfig {
         for skill in &config.skills {
             skill.validate_kind()?;
         }
+        config.validate_plugins()?;
         Ok(config)
+    }
+
+    pub(crate) fn validate_plugins(&self) -> Result<(), Box<dyn std::error::Error>> {
+        validate_plugin_declarations(&self.plugins, &self.agents)
     }
 
     pub fn save_to_file<P: AsRef<Path>>(&self, path: P) -> Result<(), Box<dyn std::error::Error>> {
@@ -143,6 +292,7 @@ impl SkillsConfig {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         }
     }
@@ -157,6 +307,120 @@ impl SkillsConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plugin(version: &str, agents: Option<&[&str]>) -> PluginSpec {
+        PluginSpec {
+            name: "toolkit".into(),
+            version: version.into(),
+            source: PluginSource {
+                marketplace: "skills-yaml/registry".into(),
+                path: format!("plugins/workspace/toolkit/v{version}"),
+                r#ref: format!("plugin/workspace/toolkit/v{version}"),
+            },
+            agents: agents.map(|agents| agents.iter().map(|agent| (*agent).into()).collect()),
+        }
+    }
+
+    #[test]
+    fn plugin_manifest_round_trips_through_yaml() {
+        let path = tempfile::tempdir().unwrap();
+        let path = path.path().join("skills.yaml");
+        let raw = "name: example\nagents: [claude]\npublisher_policy: [keep]\n";
+        std::fs::write(&path, raw).unwrap();
+        let mut config = SkillsConfig::load_from_file(&path).unwrap();
+        assert!(config.plugins.is_empty());
+        assert!(serde_yaml::to_value(&config)
+            .unwrap()
+            .get("plugins")
+            .is_none());
+
+        config.plugins = vec![plugin("1.2.3-rc.1+build.007", None)];
+        config.save_to_file(&path).unwrap();
+        let reloaded = SkillsConfig::load_from_file(&path).unwrap();
+        assert_eq!(reloaded.plugins, config.plugins);
+        assert_eq!(reloaded.metadata, config.metadata);
+        assert!(!reloaded.metadata.contains_key("plugins"));
+    }
+
+    #[test]
+    fn plugin_versions_follow_registry_pattern() {
+        for version in ["0.0.0", "999999999999999999999.0.0", "1.2.3-rc.0+build.007"] {
+            assert!(plugin(version, None).validate_pin().is_ok(), "{version}");
+        }
+        for version in [
+            "latest",
+            "v1.2.3",
+            "01.2.3",
+            "1.2",
+            "1.2.3.4",
+            "1.2.3-",
+            "1.2.3-01",
+            "1.2.3-1rc",
+            "1.2.3-rc..1",
+            "1.2.3+",
+            "1.2.3+build_1",
+        ] {
+            assert!(plugin(version, None).validate_pin().is_err(), "{version}");
+        }
+    }
+
+    #[test]
+    fn plugin_source_must_match_literal_coordinates() {
+        let valid = plugin("1.2.3", None);
+        for path in [
+            "./plugins/workspace/toolkit/v1.2.3",
+            "plugins/../toolkit/v1.2.3",
+            "plugins/Workspace/toolkit/v1.2.3",
+            "plugins/workspace/other/v1.2.3",
+            "plugins/workspace/toolkit/v1.2.4",
+            "plugins/workspace/toolkit/v1.2.3/",
+            "plugins/workspace/toolkit/v1.2.3/extra",
+        ] {
+            let mut candidate = valid.clone();
+            candidate.source.path = path.into();
+            assert!(candidate.validate_pin().is_err(), "{path}");
+        }
+        for tag in [
+            "main",
+            "plugin/other/toolkit/v1.2.3",
+            "plugin/workspace/toolkit/v1.2.4",
+        ] {
+            let mut candidate = valid.clone();
+            candidate.source.r#ref = tag.into();
+            assert!(candidate.validate_pin().is_err(), "{tag}");
+        }
+        let mut other_marketplace = valid.clone();
+        other_marketplace.source.marketplace = "https://github.com/skills-yaml/registry".into();
+        assert!(other_marketplace.validate_pin().is_err());
+        for len in [64, 65] {
+            let mut named = valid.clone();
+            named.name = "a".repeat(len);
+            named.source.path = format!("plugins/workspace/{}/v1.2.3", named.name);
+            named.source.r#ref = format!("plugin/workspace/{}/v1.2.3", named.name);
+            assert_eq!(named.validate_pin().is_ok(), len == 64);
+        }
+    }
+
+    #[test]
+    fn plugin_target_duplicates_include_defaults_and_different_pins() {
+        let manifest_agents = ["codex".into(), "grok".into()];
+        let defaults = plugin("1.2.3", None);
+        for explicit in [vec!["cursor"], vec![]] {
+            let other = plugin("2.0.0", Some(&explicit));
+            assert!(
+                validate_plugin_declarations(&[defaults.clone(), other], &manifest_agents).is_ok()
+            );
+        }
+        let conflicting = plugin("2.0.0", Some(&["codex"]));
+        let error =
+            validate_plugin_declarations(&[defaults, conflicting], &manifest_agents).unwrap_err();
+        assert!(error.to_string().contains("Duplicate plugin target"));
+
+        for explicit in [&["codex", "codex"][..], &["grok"][..], &["unknown"][..]] {
+            let targets = plugin("1.2.3", Some(explicit));
+            assert!(validate_plugin_declarations(&[targets], &manifest_agents).is_err());
+        }
+    }
 
     #[test]
     fn publisher_configuration_round_trips_without_domain_validation() {

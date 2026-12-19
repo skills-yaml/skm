@@ -57,13 +57,13 @@
       "target": "0.11.0",
       "impact": "minor",
       "timing": "development-start",
-      "status": "planned",
+      "status": "applied",
       "owner": "agent-plugin-support",
       "version_source": "Cargo.toml",
       "specs": [
-        "workspace/specs/backlog/agents/agent-plugin-support.md"
+        "workspace/specs/development/agents/agent-plugin-support.md"
       ],
-      "evidence": "Reserved after verified 0.10.0 production publication. The companion publisher spec merged in skills-yaml/workspace PR #157. The source bump belongs to development start."
+      "evidence": "Reserved after verified 0.10.0 production publication. The companion publisher spec merged in skills-yaml/workspace PR #157. The peer board confirmed the 0.11.0 minor reservation against 82e18beb1170e92f8f5e39e6bbdfa73e4620633f. Cargo.toml and Cargo.lock were bumped to 0.11.0 at development start on 2026-12-17."
     },
     {
       "id": "skm-next",

@@ -308,6 +308,15 @@ global skills for a user's baseline tools across projects. Both can coexist;
 `--global` selects `~/.skm/skills.yaml` and the selected agents’ user-level destinations. See [installation scopes](workspace/docs/installation-scopes.md) for
 examples, tradeoffs, duplicate-name behavior, and daily update commands.
 
+Project plugins use the project's `skills.yaml` and `skills.lock.yaml`.
+With `--global`, SKM uses `~/.skm/skills.yaml` and a plugin-only
+`~/.skm/skills.lock.yaml`. Plugin state uses lockfile schema 2.
+
+If an agent reports `requires-global`, declare the plugin in `~/.skm/skills.yaml`
+and run `skm install --global`. SKM never promotes a project declaration
+automatically. `manual-action-required` indicates an in-app step for Cursor at
+global scope or native consent that needs an interactive terminal.
+
 ## Commands
 
 ```txt
@@ -316,6 +325,7 @@ skm install [--global] [--dry-run] [--json] [--yes]
 skm add <skill-or-bundle> [--registry <registry>] [--kind skill|bundle] [--path <local-path>] [--global] [--dry-run | --json | --yes]
 skm search <query> [--registry <registry>] [--json] [--limit <limit>]
 skm remove <skill-name> [--global] [--dry-run] [--yes]
+skm remove --plugin <ns>/<id> [--global] [--dry-run] [--yes]
 skm list [--global]
 skm check [--global]
 skm cache refresh [registry]
@@ -342,16 +352,24 @@ skm clean symlinks|reset ...
 - `init`: creates or edits `skills.yaml` through sequential prompts; use
   `--non-interactive` to create a default manifest for scripts. Toolkit flags
   are described in [Toolkits](#toolkits).
-- `install`: resolves configured skills once, preflights every target,
-  transactionally links each one, and writes the project lockfile last.
+- `install` resolves configured skills once, preflights every target,
+  transactionally links each one, and writes the project lockfile last. It
+  reconciles plugin declarations with recorded state and exits nonzero for
+  incomplete plugin targets. `--dry-run` and `--json` preview the plan without
+  writes or native changes.
 - `add`: writes a skill or published bundle entry to `skills.yaml`, prompting
   unless `--yes` is set. `--dry-run` and `--json` preview either kind without
   writing. Run `install` to resolve and link entries.
 - `search`: searches configured registries for skills and published bundles in
   one result list, shows a matching `skm add` command for each, and lists
   browse-only namespace collections without changing project state.
-- `list`: reports current link status, including missing sources and bad links.
-- `check`: verifies source directories, `SKILL.md`, symlink existence, and symlink targets; intended for CI.
+- `remove --plugin` removes a plugin declaration and reconciles its state,
+  restoring skill links still required by the manifest.
+- `list` reports missing sources and bad links, plus plugin scope, status,
+  ownership, and pending recovery.
+- `check` verifies sources, `SKILL.md`, and symlinks for CI. It compares plugin
+  declarations, locks, and native state without writes and fails on drift,
+  incomplete delivery, or pending recovery.
 - `cache refresh`: updates one effective project or inherited global registry,
   or all effective registries when no name is given.
 - `cache status`, `prune`, and `clear`: inspect cached registries, remove unprotected older versions, or clear selected caches.
@@ -368,6 +386,8 @@ skm clean symlinks|reset ...
   still use the literal registry named `default`.
 - `config reset`: writes default configuration; `clean reset` removes selected
   configuration, cache, or managed links after confirmation.
+- `clean symlinks` reports unmanaged plugin collisions and preserves protected
+  skill destinations.
 
 `skm add --source` and `skm registry default` remain accepted compatibility
 spellings. `skm bundle`, `skm dev mode`, and `skm init-config` have been retired.
@@ -417,6 +437,30 @@ skills:
 `kind` is optional and defaults to `skill`. `kind: bundle` entries are
 registry-only (no `path`), require an explicit registry `source`, and are
 resolved to their published members at install time. The lockfile records both the bundle and its resolved members.
+
+### Agent plugins
+
+Plugin declarations require SKM 0.11.0 or newer. Add a top-level `plugins` list
+to `skills.yaml`.
+
+```yaml
+plugins:
+  - name: workspace-toolkit
+    version: 0.20.0
+    source:
+      marketplace: skills-yaml/registry
+      path: plugins/workspace/workspace-toolkit/v0.20.0
+      ref: plugin/workspace/workspace-toolkit/v0.20.0
+    agents: [claude, codex, copilot]
+```
+
+Use `skills-yaml/registry` for `source.marketplace`. The exact `version`,
+version directory in `source.path`, and release tag in `source.ref` must agree.
+The lock records the resolved commit SHA. Omit `agents` to select the
+plugin-capable agents from the manifest's `agents` list.
+
+Automatic native installation remains disabled until qualified for each CLI
+version and scope. The current qualification table is empty.
 
 ### Registry skill dependencies
 
@@ -476,6 +520,21 @@ name cannot be installed together into one project.
 
 Linking never overwrites a real file or directory; SKM only replaces existing
 symlinks, and `skm check` verifies that each link points to its expected source.
+
+### Plugin compatibility and recovery
+
+SKM 0.10.0 can ignore `plugins`, which can create duplicate skill links. Its
+toolkit path rejects schema 2. Its ordinary installer can rewrite a schema-2
+`kind: skills` lock as schema 1, and its global installer ignores
+`~/.skm/skills.lock.yaml`.
+
+Before downgrading, use SKM 0.11.0 or newer to finish plugin removal with
+`skm remove --plugin <ns>/<id>` and verify restored links with `skm check` in
+each affected scope. Pass `--global` for the user scope.
+
+If an older client rewrites a plugin lock, stop if plugin metadata is
+inconsistent. Restore a trusted lockfile backup and recheck native state with
+SKM 0.11.0 or newer before resuming.
 
 ## Toolkits
 

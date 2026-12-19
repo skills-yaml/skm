@@ -1,0 +1,6 @@
+name: Plugin compatibility
+agents: [codex]
+skills:
+  - name: compatibility
+    version: "1.2.3"
+    path: ./skill

@@ -1,10 +1,151 @@
 use crate::config::{SkillSpec, SkillsConfig};
+use crate::installer::{preflight_lock, read_regular_optional, LegacyLockKind, LOCKFILE_NAME};
 use crate::linker;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+
+pub(crate) fn remove_plugin(
+    name: &str,
+    scope: &crate::ManifestScope,
+    global: bool,
+    yes: bool,
+    dry_run: bool,
+    verbose: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::plugin::{self, delivery::PluginTarget, engine, lock};
+
+    let (namespace, id) = name
+        .split_once('/')
+        .ok_or("Expected a namespaced plugin ID")?;
+    linker::valid_id(namespace)?;
+    linker::valid_id(id)?;
+    crate::load_config_for_scope(&scope.path, global)?;
+    let original = fs::read(&scope.path)?;
+    let config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    crate::validate_config(&config)?;
+    crate::validate_manifest_scope(&config, global)?;
+    let (records, pending) = crate::installer::plugin_state(&config, &scope.root, global)?;
+
+    let mut declarations = Vec::new();
+    let mut targets = BTreeSet::new();
+    for (index, pin) in config.plugins.iter().enumerate() {
+        if pin.name == id && pin.validate_pin()? == namespace {
+            declarations.push(index);
+            targets.extend(
+                pin.agents
+                    .as_deref()
+                    .unwrap_or(&config.agents)
+                    .iter()
+                    .filter(|agent| crate::config::supports_plugins(agent))
+                    .map(|agent| PluginTarget {
+                        plugin: name.to_owned(),
+                        agent: agent.clone(),
+                    }),
+            );
+        }
+    }
+    let matches_record = |record: &lock::PluginLock| {
+        record.release.namespace == namespace && record.release.id == id
+    };
+    if declarations.is_empty() && !records.iter().any(matches_record) && !pending {
+        if verbose {
+            eprintln!("Plugin '{name}' not found in configuration or lock");
+        }
+        return Ok(());
+    }
+    if !dry_run && !yes && !prompt_for_removal(name)? {
+        eprintln!("Removal cancelled.");
+        return Ok(());
+    }
+    if pending && !dry_run {
+        let entries = linker::resolve_entries(&config.skills, &scope.root)?;
+        engine::recover(&engine::Context {
+            root: &scope.root,
+            scope: plugin::scope(global),
+            config: &config,
+            entries: &entries,
+            managed: &Default::default(),
+            base_lock: None,
+        })?;
+    }
+    let _guard = if dry_run {
+        None
+    } else {
+        Some(lock::acquire_scope_lock(&scope.root)?)
+    };
+    if !dry_run {
+        lock::require_no_journal(&scope.root)?;
+    }
+    let (records, pending) = crate::installer::plugin_state(&config, &scope.root, global)?;
+    let mut verified = false;
+    for record in records.iter().filter(|record| matches_record(record)) {
+        verified |= record.agents.values().any(|state| state.verified.is_some());
+        targets.extend(record.agents.keys().map(|agent| PluginTarget {
+            plugin: name.to_owned(),
+            agent: agent.clone(),
+        }));
+    }
+    let entries = if verified {
+        linker::resolve_entries(&config.skills, &scope.root)?
+    } else {
+        Vec::new()
+    };
+    if read_regular_optional(&scope.path)?.as_deref() != Some(&original) {
+        return Err("Manifest changed during removal; retry".into());
+    }
+    let staged = if !dry_run && !declarations.is_empty() {
+        let mut document: serde_yaml::Value = serde_yaml::from_slice(&original)?;
+        let plugins = document["plugins"]
+            .as_sequence_mut()
+            .ok_or("plugins must be a YAML sequence")?;
+        for index in declarations.into_iter().rev() {
+            plugins.remove(index);
+        }
+        if plugins.is_empty() {
+            document
+                .as_mapping_mut()
+                .ok_or("Expected a manifest mapping")?
+                .remove("plugins");
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(&scope.root)?;
+        staged
+            .as_file()
+            .set_permissions(regular_manifest_metadata(&scope.path)?.permissions())?;
+        staged.write_all(serde_yaml::to_string(&document)?.as_bytes())?;
+        staged.as_file().sync_all()?;
+        Some(staged)
+    } else {
+        None
+    };
+    let managed = crate::installer::managed_plugin_links(&config, &scope.root, global, &entries)?;
+    let mut report = engine::remove(
+        &engine::Context {
+            root: &scope.root,
+            scope: plugin::scope(global),
+            config: &config,
+            entries: &entries,
+            managed: &managed,
+            base_lock: None,
+        },
+        &targets,
+        dry_run,
+    )?;
+    report.pending_recovery |= pending;
+    if report.incomplete() {
+        plugin::print_report(&report, plugin::Output::Remove { preview: dry_run })?;
+        return Err("Plugin removal incomplete".into());
+    }
+    if let Some(staged) = staged {
+        if read_regular_optional(&scope.path)?.as_deref() != Some(&original) {
+            return Err("Manifest changed during removal; retry".into());
+        }
+        staged.persist(&scope.path)?;
+    }
+    plugin::print_report(&report, plugin::Output::Remove { preview: dry_run })
+}
 
 /// Remove a skill from configuration and unlink from agents
 pub fn remove_skill(
@@ -51,6 +192,16 @@ where
 
     let original = fs::read(&config_path)?;
     let mut config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
+    let previous_lock = preflight_lock(
+        project_root,
+        Some(if config.toolkit.is_some() && !global {
+            LegacyLockKind::Toolkit
+        } else {
+            LegacyLockKind::Skills
+        }),
+    )?;
+    let lock_path = project_root.join(LOCKFILE_NAME);
 
     let Some(skill) = config
         .skills
@@ -67,7 +218,10 @@ where
     // The installed lock describes links even after registry membership drifts.
     let bundle_scope = !global && config.skills.iter().any(SkillSpec::is_bundle);
     let bundle_lock = if bundle_scope {
-        read_install_lock(project_root)?
+        previous_lock
+            .as_deref()
+            .map(decode_install_lock)
+            .transpose()?
     } else {
         None
     };
@@ -131,6 +285,9 @@ where
         return Ok(());
     }
 
+    if read_regular_optional(&lock_path)? != previous_lock {
+        return Err("Lockfile changed during removal; retry".into());
+    }
     if global {
         return remove_global_transaction(
             &config_path,
@@ -143,6 +300,7 @@ where
             verbose,
             &targets,
             &snapshots,
+            previous_lock.as_deref(),
             None,
         );
     }
@@ -155,12 +313,6 @@ where
     }
 
     if bundle_scope {
-        let current_lock = read_install_lock(project_root)?;
-        if current_lock.as_ref().map(|lock| &lock.original)
-            != bundle_lock.as_ref().map(|lock| &lock.original)
-        {
-            return Err("Lockfile changed during removal; retry".into());
-        }
         let current_targets = if let Some(lock) = &bundle_lock {
             plan_locked_removal(&config, &skill, lock, project_root, force, verbose)?
                 .map(|(targets, _)| targets)
@@ -245,6 +397,7 @@ fn remove_global_transaction(
     verbose: bool,
     targets: &[linker::UnlinkTarget],
     snapshots: &[Option<std::path::PathBuf>],
+    previous_lock: Option<&[u8]>,
     fail_after_move: Option<usize>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut document: serde_yaml::Value = serde_yaml::from_slice(original)?;
@@ -306,6 +459,9 @@ fn remove_global_transaction(
         regular_manifest_metadata(config_path)?;
         if fs::read(config_path)? != original {
             return Err("Manifest changed during removal; retry".into());
+        }
+        if read_regular_optional(&root.join(LOCKFILE_NAME))?.as_deref() != previous_lock {
+            return Err("Lockfile changed during removal; retry".into());
         }
         staged.persist(config_path)?;
         Ok(())
@@ -379,21 +535,13 @@ impl LockedSkill {
     }
 }
 
-fn read_install_lock(project: &Path) -> Result<Option<InstallLock>, Box<dyn std::error::Error>> {
-    let path = project.join("skills.lock.yaml");
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return Err("skills.lock.yaml must be a regular file".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    }
-    let original = fs::read(path)?;
-    let mut lock: InstallLock = serde_yaml::from_slice(&original)?;
-    lock.original = original;
+fn decode_install_lock(original: &[u8]) -> Result<InstallLock, Box<dyn std::error::Error>> {
+    let mut lock: InstallLock = serde_yaml::from_slice(original)?;
+    lock.original = original.to_vec();
     if lock.kind != "skills" {
         return Err("skills.lock.yaml is not a skills-only lockfile".into());
     }
-    Ok(Some(lock))
+    Ok(lock)
 }
 
 type LockedRemoval = (Vec<linker::UnlinkTarget>, BTreeSet<String>);
@@ -480,8 +628,8 @@ fn update_installed_lock(
     selected: &SkillSpec,
     removed: &BTreeSet<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let path = project.join("skills.lock.yaml");
-    if fs::read(&path)? != lock.original {
+    let path = project.join(LOCKFILE_NAME);
+    if read_regular_optional(&path)?.as_deref() != Some(lock.original.as_slice()) {
         return Err("skills.lock.yaml changed during removal; run skm install".into());
     }
     let mut value: serde_yaml::Value = serde_yaml::from_slice(&lock.original)?;
@@ -517,7 +665,7 @@ fn update_installed_lock(
     let staged = transaction.path().join("lock.new");
     fs::write(&staged, serde_yaml::to_string(&value)?)?;
     fs::set_permissions(&staged, fs::metadata(&path)?.permissions())?;
-    if fs::read(&path)? != lock.original {
+    if read_regular_optional(&path)?.as_deref() != Some(lock.original.as_slice()) {
         return Err("skills.lock.yaml changed during removal; run skm install".into());
     }
     let backup = transaction.path().join("lock.old");
@@ -748,6 +896,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         config.save_to_file(project.join("skills.yaml")).unwrap();
@@ -794,6 +943,7 @@ mod tests {
             false,
             &targets,
             &snapshots,
+            None,
             Some(1)
         )
         .is_err());
