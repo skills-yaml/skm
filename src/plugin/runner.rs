@@ -109,7 +109,6 @@ impl NativeRunner for SystemRunner {
     }
 
     fn run(&mut self, args: &[&str], invocation: Invocation) -> io::Result<Output> {
-        const CHILD_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
         validate_args(args, invocation, self.is_terminal())?;
         let (path, identity) = verify_binary(
             &self.source,
@@ -121,16 +120,17 @@ impl NativeRunner for SystemRunner {
             return Err(untrusted("native executable changed since approval"));
         }
         #[cfg(target_os = "linux")]
-        for dir in CHILD_PATH.split(':') {
-            let (_, metadata) = trusted_path(Path::new(dir), &self.project_root, None)?;
-            if !metadata.is_dir() {
-                return Err(untrusted("native PATH entry must be a directory"));
-            }
-        }
+        let child_path = build_child_path(
+            &[Path::new("/usr/bin"), Path::new("/bin")],
+            &[Path::new("/usr/local/bin")],
+            &self.project_root,
+        )?;
+        #[cfg(not(target_os = "linux"))]
+        let child_path = "/usr/bin:/bin:/usr/local/bin";
 
         // Pathname-based execution leaves a race after the final identity check.
         let mut command = Command::new(&self.path);
-        command.args(args).env("PATH", CHILD_PATH);
+        command.args(args).env("PATH", child_path);
         match invocation {
             Invocation::Captured => command.stdin(Stdio::null()).output(),
             Invocation::Interactive => Ok(Output {
@@ -225,6 +225,30 @@ fn effective_uid() -> Option<u32> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
     let ids = status.lines().find_map(|line| line.strip_prefix("Uid:"))?;
     ids.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn build_child_path(
+    required_dirs: &[&Path],
+    optional_dirs: &[&Path],
+    project_root: &Path,
+) -> io::Result<String> {
+    let mut entries = Vec::with_capacity(required_dirs.len() + optional_dirs.len());
+    for dir in required_dirs {
+        let (_, metadata) = trusted_path(dir, project_root, None)?;
+        if !metadata.is_dir() {
+            return Err(untrusted("native PATH entry must be a directory"));
+        }
+        entries.push(dir.to_string_lossy().into_owned());
+    }
+    for dir in optional_dirs {
+        if let Ok((_, metadata)) = trusted_path(dir, project_root, None) {
+            if metadata.is_dir() {
+                entries.push(dir.to_string_lossy().into_owned());
+            }
+        }
+    }
+    Ok(entries.join(":"))
 }
 
 #[cfg(target_os = "linux")]

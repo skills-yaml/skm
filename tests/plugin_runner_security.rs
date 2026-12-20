@@ -1,6 +1,8 @@
 #[path = "../src/plugin/runner.rs"]
 mod runner;
 
+#[cfg(target_os = "linux")]
+use runner::build_child_path;
 use runner::{validate_identifier, FakeRunner, Invocation, NativeRunner, SystemRunner};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -234,7 +236,17 @@ mod linux {
             let digest = Sha256::digest(SCRIPT).into();
             let output = probe(&project, Some(Path::new(&executable)), Some(digest)).unwrap();
             assert!(output.status.success());
-            assert_eq!(output.stdout, b"/usr/bin:/bin:/usr/local/bin\n");
+            let expected = build_child_path(
+                &[Path::new("/usr/bin"), Path::new("/bin")],
+                &[Path::new("/usr/local/bin")],
+                &project,
+            )
+            .unwrap();
+            assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+            assert!(
+                expected == "/usr/bin:/bin" || expected == "/usr/bin:/bin:/usr/local/bin",
+                "unexpected pinned child PATH: {expected}"
+            );
             return;
         }
 
@@ -262,6 +274,26 @@ mod linux {
             String::from_utf8_lossy(&result.stdout)
         );
         assert_not_run(&shadow_node);
+    }
+
+    #[test]
+    fn child_path_omits_untrusted_optional_dirs_and_rejects_untrusted_required_dirs() {
+        let fixture = trusted_fixture();
+        let project = tempdir().unwrap();
+        let writable = fixture.path().join("writable");
+        fs::create_dir(&writable).unwrap();
+        set_mode(&writable, 0o770);
+
+        let path = build_child_path(
+            &[Path::new("/usr/bin")],
+            &[Path::new("/bin"), writable.as_path()],
+            project.path(),
+        )
+        .unwrap();
+        assert_eq!(path, "/usr/bin:/bin");
+
+        let error = build_child_path(&[writable.as_path()], &[], project.path()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     }
 
     #[test]
