@@ -12,8 +12,10 @@ registry cache.
 | Links | Agent directories inside the project | Agent directories under the current user's home |
 | Best fit | Team workflows and repository-specific skills | Personal baseline tools across repositories |
 | Manifest | Project `skills.yaml` | `~/.skm/skills.yaml` |
-| Lockfile | Writes project `skills.lock.yaml` after linking succeeds | Does not write a project lockfile |
+| Lockfile | Project `skills.lock.yaml` records skills and any plugin state | `~/.skm/skills.lock.yaml` records plugin state only |
 | Versions | Prefer exact pins for reviewed team behavior | Exact pins or `latest`, according to update policy |
+
+Plugins require exact pins in both scopes.
 
 Global means one operating-system user, not every user on the machine. Run SKM
 as the intended user; running as root targets root's home. Each machine needs its
@@ -138,6 +140,10 @@ the reviewed selections into it, and adjust relative paths to be relative to
 `~/.skm` (or use absolute paths). Then run `skm install --global --dry-run`,
 `skm install --global --yes`, and `skm check --global`. Existing project
 manifest files are not automatically imported.
+
+If you use plugins, finish plugin removal and verify restored links with SKM
+0.11.0 or newer before downgrading. See the README's
+[plugin compatibility and recovery](../../README.md#plugin-compatibility-and-recovery).
 
 Before downgrading, export `~/.skm/skills.yaml` to a dedicated directory,
 adjust relative paths for that directory, and run the older binary's global

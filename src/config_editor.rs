@@ -1,4 +1,4 @@
-use crate::config::SkillsConfig;
+use crate::config::{validate_plugin_declarations, PluginSpec, SkillsConfig};
 use crate::config_manager::{get_base_config_path, BaseConfig};
 use serde_yaml::Value;
 use std::fs;
@@ -110,6 +110,9 @@ pub fn set_value(
     };
 
     let path = scope.path()?;
+    if matches!(scope, ConfigScope::Project) {
+        crate::installer::preflight_lock(path.parent().ok_or("Missing project root")?, None)?;
+    }
 
     // Parse value
     let parsed_value: Value = if parse_json {
@@ -180,6 +183,9 @@ pub fn unset_value(
     };
 
     let path = scope.path()?;
+    if matches!(scope, ConfigScope::Project) {
+        crate::installer::preflight_lock(path.parent().ok_or("Missing project root")?, None)?;
+    }
 
     if !path.exists() {
         return Err(format!("Configuration file not found: {}", path.display()).into());
@@ -231,9 +237,9 @@ fn save_config(
     match scope {
         ConfigScope::Global => crate::config_manager::write_base_settings(config),
         ConfigScope::Project => {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
+            let root = path.parent().ok_or("Missing project root")?;
+            crate::installer::preflight_lock(root, None)?;
+            fs::create_dir_all(root)?;
             fs::write(path, serde_yaml::to_string(config)?)?;
             Ok(())
         }
@@ -338,6 +344,12 @@ pub fn reset_config(
         scopes
     };
 
+    if scopes
+        .iter()
+        .any(|scope| matches!(scope, ConfigScope::Project))
+    {
+        crate::installer::preflight_lock(&std::env::current_dir()?, None)?;
+    }
     for scope in &scopes {
         let path = scope.path()?;
         let name = match scope {
@@ -726,6 +738,17 @@ fn validate_config_structure(
                                 .into());
                             }
                         }
+                    }
+                }
+
+                if let Some(plugins) = map.get("plugins") {
+                    let plugins: Vec<PluginSpec> = serde_yaml::from_value(plugins.clone())?;
+                    if !plugins.is_empty() {
+                        let agents = match map.get("agents") {
+                            Some(agents) => serde_yaml::from_value(agents.clone())?,
+                            None => Vec::new(),
+                        };
+                        validate_plugin_declarations(&plugins, &agents)?;
                     }
                 }
             } else {

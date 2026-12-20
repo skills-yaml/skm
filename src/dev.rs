@@ -104,6 +104,10 @@ pub fn link_local_skill(
     // Validate skill name
     linker::validate_skill_name(&skill_name)?;
 
+    let project_root = std::env::current_dir()?;
+    let scope = crate::ManifestScope::select(global, &project_root)?;
+    let previous_lock = crate::installer::preflight_lock(&scope.root, None)?;
+
     // Load or create dev config
     let mut dev_config = DevConfig::load(global)?;
 
@@ -189,13 +193,16 @@ pub fn link_local_skill(
         overrides: override_source,
     };
 
+    if crate::installer::read_regular_optional(&scope.root.join(crate::installer::LOCKFILE_NAME))?
+        != previous_lock
+    {
+        return Err("skills.lock.yaml changed during dev link planning; retry".into());
+    }
     // Add to dev config
     dev_config.skills.insert(skill_name.clone(), dev_skill);
     dev_config.save(global)?;
 
     // Link to each agent directory
-    let project_root = std::env::current_dir()?;
-
     for target in linker::resolve_agent_skill_targets(&agents, &project_root, global)? {
         let base_dir = target.path;
 
@@ -259,6 +266,9 @@ pub fn unlink_local_skill(
     yes: bool,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let project_root = std::env::current_dir()?;
+    let scope = crate::ManifestScope::select(global, &project_root)?;
+    let previous_lock = crate::installer::preflight_lock(&scope.root, None)?;
     let mut dev_config = DevConfig::load(global)?;
 
     // Check if skill exists
@@ -285,13 +295,16 @@ pub fn unlink_local_skill(
         }
     }
 
+    if crate::installer::read_regular_optional(&scope.root.join(crate::installer::LOCKFILE_NAME))?
+        != previous_lock
+    {
+        return Err("skills.lock.yaml changed during dev unlink planning; retry".into());
+    }
     // Remove from dev config
     dev_config.skills.remove(skill_name);
     dev_config.save(global)?;
 
     // Remove symlinks from each agent
-    let project_root = std::env::current_dir()?;
-
     for target in linker::resolve_agent_skill_targets(&dev_skill.agents, &project_root, global)? {
         let base_dir = target.path;
 
@@ -537,6 +550,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         mock_config

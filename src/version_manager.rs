@@ -145,12 +145,11 @@ pub(crate) fn bundle_changes(
     config: &SkillsConfig,
     project: &Path,
 ) -> Result<BundleChanges, Box<dyn std::error::Error>> {
-    let lock_path = project.join("skills.lock.yaml");
-    let lock: serde_yaml::Value = match fs::read(&lock_path) {
-        Ok(bytes) => serde_yaml::from_slice(&bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => serde_yaml::Value::Null,
-        Err(error) => return Err(error.into()),
-    };
+    let lock = installer::read_regular_optional(&project.join(installer::LOCKFILE_NAME))?
+        .as_deref()
+        .map(|bytes| installer::parse_lock(bytes, installer::LegacyLockKind::Skills))
+        .transpose()?
+        .unwrap_or(serde_yaml::Value::Null);
     let locked = lock.get("bundles").and_then(|v| v.as_sequence());
     let mut changes = Vec::new();
     for entry in linker::resolve_entries(&config.skills, project)? {
@@ -240,6 +239,7 @@ pub fn show_outdated(
 
     let project = config_path.parent().unwrap_or_else(|| Path::new("."));
     let base = if refresh {
+        installer::preflight_delivery_lock(&config, project)?;
         Some(BaseConfig::load()?)
     } else {
         None
@@ -495,6 +495,9 @@ pub fn use_version(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let original = fs::read(config_path)?;
     let mut config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
+    let project_root = config_path.parent().unwrap_or_else(|| Path::new("."));
+    let previous_lock = installer::preflight_delivery_lock(&config, project_root)?;
 
     // Find and update the skill
     let skill_index = config
@@ -618,13 +621,18 @@ pub fn use_version(
         skill_name, old_version, version
     );
 
+    if installer::read_regular_optional(&project_root.join(installer::LOCKFILE_NAME))?
+        != previous_lock
+    {
+        return Err("skills.lock.yaml changed during version selection; retry".into());
+    }
+
     // Save updated configuration
     let pin_changed = config.skills[skill_index].version.as_deref() != Some(version);
     config.skills[skill_index].version = Some(version.to_string());
     config.save_to_file(config_path)?;
 
     // Re-link the skill with new version
-    let project_root = config_path.parent().unwrap_or_else(|| Path::new("."));
     linker::link_skill(
         &config.skills[skill_index],
         project_root,
@@ -653,6 +661,9 @@ pub fn update_to_latest(
     // Get current config
     let original = fs::read(config_path)?;
     let config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
+    let project = config_path.parent().unwrap_or_else(|| Path::new("."));
+    installer::preflight_delivery_lock(&config, project)?;
     for skill in &config.skills {
         skill.validate_kind()?;
     }
@@ -775,6 +786,9 @@ pub fn upgrade_all(
     }
     let original = fs::read(config_path)?;
     let mut config: SkillsConfig = serde_yaml::from_slice(&original)?;
+    config.validate_plugins()?;
+    let project = config_path.parent().unwrap_or_else(|| Path::new("."));
+    installer::preflight_delivery_lock(&config, project)?;
     let mut changes = Vec::new();
     for skill in &mut config.skills {
         if skill.is_bundle() {
@@ -800,7 +814,6 @@ pub fn upgrade_all(
             }
         }
     }
-    let project = config_path.parent().unwrap_or_else(|| Path::new("."));
     print_bundle_pin_guidance(&config);
     let bundle_drift = if config.skills.iter().any(|s| s.is_bundle()) {
         bundle_changes(&config, project)?
@@ -963,6 +976,7 @@ mod tests {
             toolkit: None,
             bundles: Vec::new(),
             profiles: Vec::new(),
+            plugins: Vec::new(),
             metadata: Default::default(),
         };
         mock_config.save_to_file(&config_path).unwrap();
