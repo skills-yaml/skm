@@ -39,7 +39,7 @@ skills:
 | Delivery policy | Behavior |
 | --- | --- |
 | `auto` *(default)* | Prefer qualified native plugin delivery when safe and supported for the agent/scope; otherwise deliver member skills via symlinks and report the fallback reason. |
-| `links` | Always deliver member skills via traditional symlinks, skipping native plugin verification and never invoking native plugin CLIs. |
+| `links` | Always deliver member skills via traditional symlinks, skipping upstream native plugin verification and prohibiting native installation or restoration (while still permitting ownership-verified native inspection and uninstall to clean up any prior native installation). |
 | `native` | Require verified native plugin delivery for applicable targets and fail closed when unavailable, withdrawn, or conflicted. |
 
 - `delivery` is valid only on `kind: bundle` entries; unknown values or use on `kind: skill` entries are rejected at manifest load time.
@@ -90,7 +90,7 @@ Introduce one shared delivery planner consumed by `install`, `check`, `list`, `r
 skills.yaml + operation (install | check | list | remove | use | outdated | upgrade)
   -> Resolve bundles and transitive dependency closure (single release resolution)
   -> Evaluate delivery policy by operation:
-       - delivery: links -> skip native verification/execution; reconcile/uninstall any prior native state using lockfile ownership
+       - delivery: links -> skip upstream native plugin verification and prohibit native install/restore; permit ownership-verified native inspection and uninstall to reconcile/remove any prior native state using lockfile ownership
        - remove -> uninstall existing native state safely using verified lockfile ownership evidence even if upstream plugin was withdrawn
        - install/upgrade/use (auto | native) -> resolve optional exact plugin (trusted origins), verify tag/SHA/WITHDRAWN.yaml and exact member+mode equivalence
   -> Evaluate agent capabilities, scope, and shared-directory conflicts before mutation
