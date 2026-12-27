@@ -576,3 +576,52 @@ Schema-2 registry bundles may publish exact numeric release history using
 projection for older readers. Bundle aliases select the greatest release, while
 exact pins remain stable until explicitly changed. The skills lock records the
 selected release as well as its members; legacy bundles retain alias behavior.
+
+## 2026-12-27 - CLI registry options and install previews
+
+- Type: decision
+- Source: spec
+- Confidence: high
+- Review: none
+- Supersedes: none
+
+Content:
+
+Use `-r, --registry` in help and search suggestions. Preserve `--source`
+for add and dev link, plus `-s` for dev link. Install previews with either
+`--json` or `--dry-run` remain read-only even with `--yes`, including toolkits.
+
+## 2026-12-27 - Ship the user-owned global skill home
+
+- Type: decision
+- Source: spec and review
+- Confidence: high
+- Review: none
+- Supersedes: planned, not-implemented status of "2026-11-06 - Plan a user-owned global skill manifest"
+
+Content:
+
+SKM 0.10.0 ships `~/.skm` with separate `config.yaml` base settings, `skills.yaml`
+global skill selection, and a shared `cache/`. Commands stay project-scoped by
+default. `--global` reads only the user manifest from any directory and installs
+to every agent selected there. Global skills have no lockfile; since 0.11.0 the
+global `skills.lock.yaml` records plugin state only. Published bundles remain
+project-only. Startup imports legacy settings without deleting them. Legacy cache
+roots are kept and used only when their origin matches the configured registry.
+
+## 2026-12-27 - Bundles use the ordinary skills-list path
+
+- Type: decision
+- Source: spec and review
+- Confidence: high
+- Review: none
+- Supersedes: none
+
+Content:
+
+SKM 0.10.0 removed the separate bundle transaction in `src/bundle.rs`. `skm add`
+writes only a manifest entry for a skill or bundle and does not change links or
+the lockfile. `skm install` is the transaction that links everything, so scripts
+must run it after `add`. Remove, clean, outdated and upgrade resolve bundle
+entries and keep links that another entry still owns. This builds on the
+2026-11-10 bundle entry and 2026-11-26 release history decisions.

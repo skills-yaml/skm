@@ -2,11 +2,11 @@
 
 ## Status
 
-State: test
+State: done
 
 Primary feature: `workspace-toolkit`
 
-Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02. Live `main` points to the same revision. Push CI runs `46915527068` and `46916734202` passed. Final exact-candidate review and acceptance reconciliation remain open. The shared 0.10.0 reservation is applied. Production publication is tracked separately.
+Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02, and `main` contains the same revision. Push CI runs `46915527068` (development) and `46916734202` (main) passed. Final review on 2026-12-27 found supporting evidence at `3a2e359` for all 13 criteria; acceptance, documentation, versions and memory are reconciled. Production 0.10.0 was published on 2026-12-15 by run `46916733394` after four-platform qualification `46917422101`.
 
 ## Problem and Evidence
 
@@ -173,7 +173,60 @@ upgrade manifest; `489d5ac` → `bb4848f` avoids lock synchronization on cancell
 version changes; and `33e56f3` → `04cd30e` revalidates removal snapshots after
 confirmation. Focused bundle, registry-format and cache checks and aggregate
 checks passed on their respective candidates; local integration ran native
-gates. Final review and combined verification remain pending.
+gates. The final combined review is recorded below.
+
+## Final acceptance record (2026-12-27)
+
+Reviewed revision: `3a2e359e71e83f342e21cdcded73fecfb22eda5d`, the PR #93 merge
+commit. Its tree is identical to PR head `60a113d`. The review was done by an AI
+agent working on this closure that did not author the 0.10.0 implementation. It
+read the cited tests and source, ran the gates and ran separate CLI smokes.
+PR #93 has no GitHub review. The approval on the
+local peer board does not cover this spec: its contract revision matches only the
+global installation spec at `60a113d`. The whole-spec review is this one.
+
+Results at `3a2e359`:
+
+- Fresh detached checkout: `task check` passed; `task test` passed with 262 Rust
+  tests, 0 failures, plus the workspace, version and coordination validator tests.
+- CI runs `46915527068` and `46916734202` each passed `task check`, `task test`
+  (262 tests) and `task build`.
+- CLI smoke with the 0.10.0 binary, an isolated home and a local Git registry:
+  62 checks, 0 failures. The rows below call this the smoke. One assertion of an
+  earlier run was corrected first: it had expected a normalized path string.
+- `prod-latest` points at this revision. All nine assets are present; the four
+  archives match both their `.sha256` files and the hashes and sizes in
+  `skm-release.json`, which declares version 0.10.0 and this commit.
+
+| Criterion | Evidence at `3a2e359` | Verdict |
+| --- | --- | --- |
+| 1 | `add_routes_skills_and_bundles_from_one_registry` (one bundle entry, no link) and `plain_local_registry_add_then_install_uses_same_source` (install then links the member). Smoke confirms no agent directory or lock exists until install. | met |
+| 2 | `add_routes_skills_and_bundles_from_one_registry` adds a skill without linking; `project_registry_override_and_selected_default_drive_new_additions` adds and then installs a registry skill; smoke repeats both steps. | met |
+| 3 | The file is absent and `src/` has no `mod bundle` or `bundle::`. `task check` passes `cargo check` and Clippy with `-D warnings`. With the four `allow(dead_code)` attributes in `config_manager.rs` removed in a scratch copy, `cargo check` reports only `get_registries_cache_dir` and `is_first_time`; both carried the attribute at baseline `68568ea` and neither concerns bundles, so the removal left no dead code. | met |
+| 4 | `clean_preserves_bundle_members_and_removal_preserves_other_owners` (standalone and other-bundle owners keep their links; the lock drops only the removed bundle); `removal_uses_installed_members_even_after_registry_drift`; `unexpected_bundle_link_blocks_removal_before_manifest_or_lock_changes`; the `remove_rejects_*` concurrent-change tests; smoke. | met |
+| 5 | `refreshed_bundle_drift_is_reported_and_upgrade_reconciles_lock_and_links`; smoke fails check separately for membership-only and version-only drift. | met |
+| 6 | `add_rejects_skill_bundle_id_collision_before_writes` rejects the ambiguous ID and accepts each explicit kind; smoke repeats it through the CLI. | met |
+| 7 | `bundle_suggestions_only_disambiguate_same_registry_collisions` and `search_suggestions_disambiguate_colliding_bundle_and_remain_executable`, which runs the suggested `apply_command`; smoke checks the unambiguous form. | met |
+| 8 | `add_routes_skills_and_bundles_from_one_registry` and `relative_git_registry_paths_survive_repeated_add_and_install` compare manifest bytes; smoke also sees `already present`. | met |
+| 9 | `add_routes_skills_and_bundles_from_one_registry` previews a skill with `--dry-run` and `--json` and compares manifest bytes; `skill_json_preview_contains_planned_entry` checks the payload; smoke parses the CLI JSON and finds the project unchanged. | met |
+| 10 | `add_routes_skills_and_bundles_from_one_registry` rejects an auto-detected global bundle; smoke rejects it with and without `--kind bundle` and finds the user manifest unchanged. | met |
+| 11 | `clean_preserves_bundle_members_and_removal_preserves_other_owners` and `clean_keeps_installed_members_after_cached_bundle_changes` list a stray link but no bundle member. | met |
+| 12 | `refreshed_bundle_drift_is_reported_and_upgrade_reconciles_lock_and_links` asserts both `acme/alpha: 1.0.0 -> 1.1.0` and `added acme/beta@1.0.0` after refresh. | met |
+| 13 | Fresh `task check` and `task test` at `3a2e359` and both push CI runs, listed above. | met |
+
+No runtime defect was found. One documentation mismatch was corrected with this
+record: `README.md` still said that `add` refreshes an existing skills lockfile. That
+sentence predates the unified path; `add` writes only the manifest, as specified.
+
+Later development is separate evidence. `development` at `bd91194` is 0.11.0 and
+differs from `3a2e359` in 33 files under `src/` and `tests/`. The gates run on the
+commit that carries this record validate that 0.11.0 tree and these documents;
+they are not used as proof for any row above.
+
+Residual limits: The global-home, bundle and command-contract integration suites are
+Unix-only (`cfg(unix)`), so those scenarios were not run natively on Windows. Qualification
+`46917422101` ran on Windows but covers release self-update. No criterion requires
+native Windows execution, so this is a stated limit, not an acceptance gap.
 
 ## Validation Gates
 
@@ -240,12 +293,13 @@ gates. Final review and combined verification remain pending.
 
 | Component | Impact | Release | Rationale |
 | --- | --- | --- | --- |
-| skm | minor | skm-global-user-installation | Behavioral change: add no longer links, bundle path unified, bundle.rs removed. Per this repo's 0.y.z convention (versioning.md), minor covers incompatible pre-1.0 changes. Shares the applied 0.10.0 reservation (Cargo.toml already 0.10.0). |
+| skm | minor | skm-global-user-installation | Behavioral change: add no longer links, bundle path unified, bundle.rs removed. Per this repo's 0.y.z convention (versioning.md), minor covers incompatible pre-1.0 changes. Shares the 0.10.0 release (Cargo.toml already 0.10.0). |
 
 ## Memory Impact
 
-Status: pending
+Status: updated
 
-Rationale: Durable decision to record when done: bundle handling is fully
-unified under the skills list; src/bundle.rs is removed; add writes entries
-only, install links everything.
+Rationale: Unified bundle handling is recorded in
+`workspace/agents/memory/decisions.md` and `workspace/agents/memory/changelog.md`
+on 2026-12-27: `src/bundle.rs` is removed, `add` writes manifest entries only, and
+`install` links everything.

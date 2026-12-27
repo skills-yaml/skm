@@ -171,7 +171,7 @@ pub fn link_local_skill(
     } else if let Some(reg) = find_skill_registry(&skill_name)? {
         if !force {
             return Err(format!(
-                "A skill named '{}' already exists in a registry. Use --force to override or --source to be explicit.",
+                "A skill named '{}' already exists in a registry. Use --force to override or --registry to be explicit.",
                 skill_name
             ).into());
         }

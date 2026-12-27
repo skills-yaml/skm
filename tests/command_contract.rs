@@ -487,12 +487,12 @@ fn search_suggestions_disambiguate_colliding_bundle_and_remain_executable() {
     assert_eq!(bundle["kind"], "bundle");
     assert_eq!(
         bundle["add_command"],
-        "skm add acme/alpha --source local --kind bundle"
+        "skm add acme/alpha --registry local --kind bundle"
     );
     let apply = bundle["apply_command"].as_str().unwrap();
     assert_eq!(
         apply,
-        "skm add acme/alpha --source local --kind bundle --yes && skm install --yes"
+        "skm add acme/alpha --registry local --kind bundle --yes && skm install --yes"
     );
     for command in apply.split(" && ") {
         let args: Vec<_> = command.split_whitespace().skip(1).collect();
@@ -504,8 +504,8 @@ fn search_suggestions_disambiguate_colliding_bundle_and_remain_executable() {
 
     let text = fixture.skm(&["search", "alpha", "--registry", "local"]);
     let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.contains("skm add acme/alpha --source local --kind bundle"));
-    assert!(text.contains("skm add acme/alpha --source local --kind skill"));
+    assert!(text.contains("skm add acme/alpha --registry local --kind bundle"));
+    assert!(text.contains("skm add acme/alpha --registry local --kind skill"));
     let output = fixture.skm(&["search", "alpha", "--registry", "local", "--json"]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let skill = json["matches"]
@@ -517,7 +517,7 @@ fn search_suggestions_disambiguate_colliding_bundle_and_remain_executable() {
     let skill_command = skill["add_command"].as_str().unwrap();
     assert_eq!(
         skill_command,
-        "skm add acme/alpha --source local --kind skill"
+        "skm add acme/alpha --registry local --kind skill"
     );
     fs::write(&config, "name: fixture\nagents: [codex]\nskills: []\n").unwrap();
     let mut args: Vec<_> = skill_command.split_whitespace().skip(1).collect();
@@ -529,10 +529,10 @@ fn search_suggestions_disambiguate_colliding_bundle_and_remain_executable() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         json["matches"][0]["add_command"],
-        "skm add acme/starter --source local"
+        "skm add acme/starter --registry local"
     );
     assert_eq!(
         json["matches"][0]["apply_command"],
-        "skm add acme/starter --source local --yes && skm install --yes"
+        "skm add acme/starter --registry local --yes && skm install --yes"
     );
 }

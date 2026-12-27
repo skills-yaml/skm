@@ -283,9 +283,9 @@ skm install --yes
 `--json` emits the same read-only plan as structured data. Project installs
 write `skills.lock.yaml` last and restore prior links if an operation fails.
 Global installs link into user-level agent directories and do not write a
-project lockfile. When a project already has a skills-only lockfile, `add`,
-`remove`, and named version changes refresh it after a successful manifest
-change. Run `skm install` after direct edits to `skills.yaml`.
+project lockfile. When a project already has a skills-only lockfile, `remove`
+and named version changes refresh it after a successful manifest change. Run
+`skm install` after `skm add` or direct edits to `skills.yaml`.
 
 List link status:
 
@@ -319,35 +319,80 @@ global scope or native consent that needs an interactive terminal.
 
 ## Commands
 
+Use `skm <command> --help` or `skm <group> <command> --help` for details.
+Where supported, use `-g` for `--global`, `-r` for `--registry`, `-y` for
+`--yes`, `-f` for `--force`, `-v` for `--verbose` and `-l` for `--limit`.
+Limits must be positive and default to 50. Use `--dry-run` to preview changes.
+On `add` and `install`, `--json` also selects preview mode. On `config set`,
+`--json` parses the input value and can still write changes.
+
+### Skills and plugins
+
 ```txt
 skm init [--name <name>] [--global] [--non-interactive]
+skm init --toolkit-manifest <path> [--toolkit-version <version>] [--bundle <id>] [--profile <id>] [--name <name>] [--non-interactive]
 skm install [--global] [--dry-run] [--json] [--yes]
-skm add <skill-or-bundle> [--registry <registry>] [--kind skill|bundle] [--path <local-path>] [--global] [--dry-run | --json | --yes]
+skm add <skill-or-bundle> [--registry <registry>] [--kind skill|bundle] [--path <local-path>] [--global] [--dry-run] [--json] [--yes]
 skm search <query> [--registry <registry>] [--json] [--limit <limit>]
-skm remove <skill-name> [--global] [--dry-run] [--yes]
-skm remove --plugin <ns>/<id> [--global] [--dry-run] [--yes]
+skm remove <skill-name> [--global] [--dry-run] [--yes] [--force] [--verbose]
+skm remove --plugin <ns>/<id> [--global] [--dry-run] [--yes] [--verbose]
 skm list [--global]
 skm check [--global]
+```
+
+On `add`, use `--yes` only when applying changes. Combining it with a preview
+flag is an error. On `install`, preview flags take precedence over `--yes`.
+Toolkit installation requires `--yes` to apply changes.
+
+### Cache and versions
+
+```txt
 skm cache refresh [registry]
 skm cache status [registry]
 skm cache prune <registry>|--all [--keep <number>] [--dry-run] [--yes]
 skm cache clear <registry>|--all [--dry-run] [--yes]
-skm skill versions <skill-name> [--registry <registry>] [--json] [--stable-only] [--pre] [--limit <limit>]
+skm skill versions <skill-name> [--registry <registry>] [--json] [--stable-only | --pre] [--limit <limit>]
 skm skill use <skill-name>@<version> [--global] [--yes] [--dry-run]
 skm skill outdated [skill-name] [--global] [--refresh] [--pre]
 skm skill upgrade <skill-name>|--all [--global] [--yes] [--dry-run] [--pre]
 skm self version
 skm self check [--channel prod|development]
 skm self upgrade [--channel prod|development] [--yes]
-skm dev link <path> [--name <name>] [--source <source>] [--global] [--all-agents] [--agent <agents>] [--force] [--verbose]
+```
+
+### Local development and registries
+
+```txt
+skm dev link <path> [--name <name>] [--registry <registry>] [--global] [--all-agents | --agent <agents>] [--force] [--verbose]
 skm dev unlink <skill-name> [--global] [--yes] [--verbose]
 skm dev list [--global] [--all] [--json] [--paths]
 skm dev show <skill-name> [--global] [--json]
-skm setup
-skm registry add|remove|list|set-default|info ...
-skm config get|set|unset|show|reset|validate ...
-skm clean symlinks|reset ...
+skm registry add <name> <url> [--set-default] [--skip-validate] [--json]
+skm registry remove <name> [--force] [--yes] [--dry-run]
+skm registry list [--json] [--verbose]
+skm registry set-default <name>
+skm registry info <name> [--json]
 ```
+
+### Configuration and cleanup
+
+```txt
+skm setup
+skm config get <key> [--global] [--json] [--default]
+skm config set <key> <value> [--global] [--json] [--dry-run] [--yes]
+skm config unset <key> [--global] [--dry-run] [--yes]
+skm config show [--project] [--global] [--all] [--json | --yaml | --paths]
+skm config validate [--project] [--global] [--all] [--strict]
+skm config reset [--project] [--global] [--dry-run] [--yes]
+skm clean symlinks (--broken | --orphaned | --all) [--global] [--dry-run] [--yes] [--verbose]
+skm clean reset (--config | --cache | --symlinks | --all) [--backup [--backup-dir <dir>]] [--dry-run] [--yes]
+```
+
+Configuration commands default to the project **except `config reset`, which
+resets both scopes**. Use `--project` or `--global` to reset just one.
+Each `clean` command requires at least one target. You can combine targets.
+
+### Command behavior
 
 - `init`: creates or edits `skills.yaml` through sequential prompts; use
   `--non-interactive` to create a default manifest for scripts. Toolkit flags
@@ -389,8 +434,8 @@ skm clean symlinks|reset ...
 - `clean symlinks` reports unmanaged plugin collisions and preserves protected
   skill destinations.
 
-`skm add --source` and `skm registry default` remain accepted compatibility
-spellings. `skm bundle`, `skm dev mode`, and `skm init-config` have been retired.
+`skm add --source`, `skm dev link --source` (or `-s`) and `skm registry default`
+remain accepted compatibility spellings. `skm bundle`, `skm dev mode`, and `skm init-config` have been retired.
 
 ## Configuration
 
