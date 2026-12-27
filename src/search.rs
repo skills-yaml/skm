@@ -100,13 +100,13 @@ impl SearchItem<'_> {
                 members: None,
                 packages: None,
                 add_command: format!(
-                    "skm add {} --source {} --kind skill",
+                    "skm add {} --registry {} --kind skill",
                     entry.name, entry.registry
                 ),
                 apply_command: None,
             },
             Self::Bundle(bundle) => {
-                let mut command = format!("skm add {} --source {}", bundle.id, bundle.registry);
+                let mut command = format!("skm add {} --registry {}", bundle.id, bundle.registry);
                 if ambiguous {
                     command.push_str(" --kind bundle");
                 }
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(&lines[3][description_column..], "Registry: default");
         assert_eq!(
             &lines[4][description_column..],
-            "Add: skm add software/spec --source default --kind skill"
+            "Add: skm add software/spec --registry default --kind skill"
         );
         assert_eq!(
             &lines[5][description_column..],
@@ -929,7 +929,7 @@ mod tests {
         assert_eq!(&lines[8][description_column..], "Registry: company");
         assert_eq!(
             &lines[9][description_column..],
-            "Add: skm add software/starter --source company"
+            "Add: skm add software/starter --registry company"
         );
         assert!(!output.contains("Preview:"));
     }
@@ -1021,20 +1021,20 @@ mod tests {
         let visible = display_matches(&matches, 2);
         assert_eq!(
             visible[0].add_command,
-            "skm add software/starter --source company --kind bundle"
+            "skm add software/starter --registry company --kind bundle"
         );
         assert_eq!(
             visible[1].add_command,
-            "skm add software/starter --source company --kind skill"
+            "skm add software/starter --registry company --kind skill"
         );
         let all = display_matches(&matches, usize::MAX);
         assert_eq!(
             all[2].add_command,
-            "skm add software/starter --source default"
+            "skm add software/starter --registry default"
         );
         assert_eq!(
             all[2].apply_command.as_deref(),
-            Some("skm add software/starter --source default --yes && skm install --yes")
+            Some("skm add software/starter --registry default --yes && skm install --yes")
         );
     }
 
@@ -1088,17 +1088,17 @@ mod tests {
         assert_eq!(json["matches"][0]["kind"], "skill");
         assert_eq!(
             json["matches"][0]["add_command"],
-            "skm add software/review --source company --kind skill"
+            "skm add software/review --registry company --kind skill"
         );
         assert_eq!(json["matches"][2]["kind"], "bundle");
         assert_eq!(json["matches"][2]["members"], 1);
         assert_eq!(
             json["matches"][2]["add_command"],
-            "skm add software/starter --source company"
+            "skm add software/starter --registry company"
         );
         assert_eq!(
             json["matches"][2]["apply_command"],
-            "skm add software/starter --source company --yes && skm install --yes"
+            "skm add software/starter --registry company --yes && skm install --yes"
         );
         assert_eq!(json["bundles"].as_array().unwrap().len(), 1);
         assert!(json["matches"][0]["dependencies"]

@@ -1689,6 +1689,31 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
+    fn cli_json_preview_never_applies_a_toolkit() {
+        use clap::Parser;
+
+        let (temp, config) = fixture();
+        let root = temp.path();
+        fs::write(
+            root.join("skills.yaml"),
+            serde_yaml::to_string(&config).unwrap(),
+        )
+        .unwrap();
+        for args in ["skm install --json", "skm install --json --yes"] {
+            let cli = crate::Cli::try_parse_from(args.split_whitespace()).unwrap();
+            let original = std::env::current_dir().unwrap();
+            std::env::set_current_dir(root).unwrap();
+            let result = crate::run(cli.command);
+            std::env::set_current_dir(original).unwrap();
+            result.unwrap();
+            assert!(!root.join(LOCKFILE_NAME).exists());
+            assert!(!root.join(".agents").exists());
+            assert!(!root.join(".cursor").exists());
+        }
+    }
+
+    #[test]
     fn plugin_lock_guard_refuses_plugin_or_conflicting_kind_in_legacy_toolkit_lock() {
         let (temp, config) = fixture();
         let root = temp.path();
