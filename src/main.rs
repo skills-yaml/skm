@@ -64,7 +64,7 @@ enum Commands {
         #[arg(long)]
         profile: Vec<String>,
     },
-    /// Install and symlink all skills specified in skills.yaml
+    /// Install configured skills and reconcile plugins
     Install {
         /// Link skills globally (to user home directory) instead of project-local
         #[arg(short, long)]
@@ -72,19 +72,24 @@ enum Commands {
         /// Preview the complete plan without writing
         #[arg(long)]
         dry_run: bool,
-        /// Emit the plan as JSON
+        /// Preview the plan as JSON without writing
         #[arg(long)]
         json: bool,
-        /// Confirm non-interactive application
+        /// Confirm toolkit installation (preview flags still prevent writes)
         #[arg(short, long)]
         yes: bool,
     },
-    /// Add a registry skill or published bundle to this project
+    /// Add a local skill, registry skill or published bundle to skills.yaml
     Add {
         /// Skill or bundle ID (e.g. software-development/spec)
         name: String,
         /// Registry to add from (defaults to the configured default registry)
-        #[arg(long = "registry", alias = "source", value_name = "REGISTRY")]
+        #[arg(
+            short = 'r',
+            long = "registry",
+            alias = "source",
+            value_name = "REGISTRY"
+        )]
         source: Option<String>,
         /// Select skill or bundle explicitly when an ID names both
         #[arg(long, value_enum)]
@@ -102,7 +107,7 @@ enum Commands {
         #[arg(long, conflicts_with = "yes")]
         json: bool,
         /// Apply without prompting for confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
     /// Search configured registries for skills and published bundles
@@ -116,7 +121,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
         /// Maximum number of results to display
-        #[arg(short, long, default_value_t = 50)]
+        #[arg(short, long, default_value_t = 50, value_parser = positive_limit)]
         limit: usize,
     },
     /// Remove a skill or plugin from skills.yaml
@@ -133,7 +138,7 @@ enum Commands {
         #[arg(short, long)]
         yes: bool,
         /// Remove even if target is not a symlink (use with caution)
-        #[arg(long)]
+        #[arg(short, long)]
         force: bool,
         /// Preview actions without making changes
         #[arg(long)]
@@ -142,13 +147,13 @@ enum Commands {
         #[arg(short, long)]
         verbose: bool,
     },
-    /// List all defined skills and verify their current linkage status
+    /// List configured skills, links and plugin status
     List {
         /// List global links status instead of project-local
         #[arg(short, long)]
         global: bool,
     },
-    /// Verify all skills match layout expectations and are correctly linked (useful for CI)
+    /// Verify skill sources, links and plugin state
     Check {
         /// Verify global links status instead of project-local
         #[arg(short, long)]
@@ -166,7 +171,7 @@ enum Commands {
     SelfUpdate(SelfCommands),
     /// Run first-time setup (initialize base config and cache)
     Setup,
-    /// Clean up SKM artifacts (broken symlinks, cache, etc.)
+    /// Clean up symlinks or reset selected SKM state
     #[command(subcommand)]
     Clean(CleanCommands),
     /// Manage SKM configuration
@@ -207,7 +212,7 @@ enum CacheCommands {
         #[arg(long)]
         dry_run: bool,
         /// Skip confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
     /// Remove selected registry cache directories
@@ -222,7 +227,7 @@ enum CacheCommands {
         #[arg(long)]
         dry_run: bool,
         /// Skip confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
 }
@@ -239,14 +244,14 @@ enum SkillCommands {
         /// Output in JSON format
         #[arg(long)]
         json: bool,
-        /// Only show stable versions
-        #[arg(long)]
+        /// Only show stable versions (the default)
+        #[arg(long, conflicts_with = "pre")]
         stable_only: bool,
         /// Include prerelease versions
         #[arg(long)]
         pre: bool,
         /// Limit number of versions shown
-        #[arg(short, long, default_value_t = 50)]
+        #[arg(short, long, default_value_t = 50, value_parser = positive_limit)]
         limit: usize,
     },
     /// Switch a skill to a specific cached version
@@ -316,7 +321,7 @@ enum SelfCommands {
         #[arg(long, value_enum)]
         channel: Option<updater::UpdateChannel>,
         /// Confirm a non-interactive update
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
 }
@@ -324,6 +329,7 @@ enum SelfCommands {
 #[derive(Subcommand)]
 enum CleanCommands {
     /// Clean up broken and orphaned symlinks
+    #[command(group(clap::ArgGroup::new("targets").required(true).multiple(true).args(["broken", "orphaned", "all"])))]
     Symlinks {
         /// Clean global symlinks
         #[arg(short, long)]
@@ -349,6 +355,7 @@ enum CleanCommands {
     },
 
     /// Reset SKM to clean state
+    #[command(group(clap::ArgGroup::new("targets").required(true).multiple(true).args(["config", "cache", "symlinks", "all"])))]
     Reset {
         /// Reset configuration files
         #[arg(long)]
@@ -366,7 +373,7 @@ enum CleanCommands {
         #[arg(long)]
         backup: bool,
         /// Directory to store backups
-        #[arg(long)]
+        #[arg(long, requires = "backup")]
         backup_dir: Option<String>,
         /// Preview what would be removed
         #[arg(long)]
@@ -438,7 +445,7 @@ enum ConfigCommands {
         yes: bool,
     },
 
-    /// Show full configuration
+    /// Show configuration (project by default)
     Show {
         /// Show global configuration
         #[arg(short, long)]
@@ -453,14 +460,14 @@ enum ConfigCommands {
         #[arg(long)]
         json: bool,
         /// Output in YAML format
-        #[arg(long)]
+        #[arg(long, conflicts_with = "json")]
         yaml: bool,
-        /// Show configuration file paths
-        #[arg(long)]
+        /// Show only configuration file paths
+        #[arg(long, conflicts_with_all = ["json", "yaml"])]
         paths: bool,
     },
 
-    /// Reset configuration to defaults
+    /// Restore configuration defaults (both scopes unless one is selected)
     Reset {
         /// Reset global configuration
         #[arg(short, long)]
@@ -476,7 +483,7 @@ enum ConfigCommands {
         dry_run: bool,
     },
 
-    /// Validate configuration files
+    /// Validate configuration files (project by default)
     Validate {
         /// Validate global configuration
         #[arg(short, long)]
@@ -570,7 +577,13 @@ enum DevCommands {
         #[arg(short, long)]
         name: Option<String>,
         /// Registry source to override
-        #[arg(short, long)]
+        #[arg(
+            short = 'r',
+            long = "registry",
+            alias = "source",
+            short_alias = 's',
+            value_name = "REGISTRY"
+        )]
         source: Option<String>,
         /// Link globally instead of in current project
         #[arg(short, long)]
@@ -578,8 +591,8 @@ enum DevCommands {
         /// Link to all available agents
         #[arg(long)]
         all_agents: bool,
-        /// Link to specific agent(s)
-        #[arg(long)]
+        /// Link to a comma-separated list of agents
+        #[arg(long, conflicts_with = "all_agents")]
         agent: Option<String>,
         /// Override existing skill without warning
         #[arg(short, long)]
@@ -631,6 +644,13 @@ enum DevCommands {
         #[arg(long)]
         json: bool,
     },
+}
+
+fn positive_limit(value: &str) -> Result<usize, String> {
+    value
+        .parse::<std::num::NonZeroUsize>()
+        .map(std::num::NonZeroUsize::get)
+        .map_err(|_| "--limit must be greater than zero".to_string())
 }
 
 fn main() {
@@ -956,7 +976,7 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                         "toolkit installation is project-scoped; --global is not supported".into(),
                     );
                 }
-                if !dry_run && !yes {
+                if apply && !yes {
                     return Err(
                         "toolkit installation requires --yes; use --dry-run to preview".into(),
                     );
@@ -964,7 +984,10 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
                 toolkit::install(
                     &config,
                     &scope.root,
-                    toolkit::InstallOptions { dry_run, json },
+                    toolkit::InstallOptions {
+                        dry_run: !apply,
+                        json,
+                    },
                 )?;
             } else {
                 let plan = installer::prepare(
@@ -1029,9 +1052,6 @@ fn run(command: Commands) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             if query.trim().is_empty() {
                 return Err("Search query must not be empty".into());
-            }
-            if limit == 0 {
-                return Err("--limit must be greater than zero".into());
             }
             let config = match std::fs::symlink_metadata(&config_path) {
                 Ok(_) => Some(load_config(&config_path)?),
@@ -2053,6 +2073,79 @@ mod help_tests {
             .err()
             .expect("workspace is not a command");
         assert_eq!(removed.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
+
+    #[test]
+    fn common_options_have_consistent_short_names() {
+        use clap::CommandFactory;
+
+        fn check(command: &clap::Command) {
+            for arg in command.get_arguments() {
+                let expected = match arg.get_long() {
+                    Some("global") => 'g',
+                    Some("registry") => 'r',
+                    Some("yes") => 'y',
+                    Some("force") => 'f',
+                    Some("verbose") => 'v',
+                    Some("limit") => 'l',
+                    _ => continue,
+                };
+                assert_eq!(
+                    arg.get_short(),
+                    Some(expected),
+                    "{} {arg}",
+                    command.get_name()
+                );
+            }
+            for child in command.get_subcommands() {
+                check(child);
+            }
+        }
+        let command = Cli::command();
+        check(&command);
+        command.debug_assert();
+    }
+
+    #[test]
+    fn registry_aliases_select_the_same_dev_override() {
+        for flag in ["--registry", "-r", "--source", "-s"] {
+            let cli = Cli::try_parse_from(["skm", "dev", "link", ".", flag, "local"]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Commands::Dev(DevCommands::Link { source: Some(name), .. }) if name == "local"
+            ));
+        }
+    }
+
+    #[test]
+    fn validate_options_before_startup() {
+        for args in [
+            "skm skill versions demo --pre --stable-only",
+            "skm search demo --limit 0",
+            "skm skill versions demo -l 0",
+            "skm config show --json --yaml",
+            "skm config show --paths --json",
+            "skm config show --paths --yaml",
+            "skm dev link . --agent codex --all-agents",
+            "skm clean symlinks",
+            "skm clean reset --yes",
+            "skm clean reset --cache --backup-dir tmp",
+        ] {
+            assert!(
+                Cli::try_parse_from(args.split_whitespace()).is_err(),
+                "{args}"
+            );
+        }
+        for args in [
+            "skm add demo -r local -y",
+            "skm search demo -l 1",
+            "skm skill versions demo --pre -l 1",
+            "skm config show --all --paths",
+            "skm clean symlinks --broken --orphaned",
+            "skm clean reset --config --cache --backup --backup-dir tmp",
+        ] {
+            Cli::try_parse_from(args.split_whitespace()).unwrap();
+        }
     }
 
     #[test]

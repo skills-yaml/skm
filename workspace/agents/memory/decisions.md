@@ -576,3 +576,17 @@ Schema-2 registry bundles may publish exact numeric release history using
 projection for older readers. Bundle aliases select the greatest release, while
 exact pins remain stable until explicitly changed. The skills lock records the
 selected release as well as its members; legacy bundles retain alias behavior.
+
+## 2026-12-27 - CLI registry options and install previews
+
+- Type: decision
+- Source: spec
+- Confidence: high
+- Review: none
+- Supersedes: none
+
+Content:
+
+Use `-r, --registry` in help and search suggestions. Preserve `--source`
+for add and dev link, plus `-s` for dev link. Install previews with either
+`--json` or `--dry-run` remain read-only even with `--yes`, including toolkits.
