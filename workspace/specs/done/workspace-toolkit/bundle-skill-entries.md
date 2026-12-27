@@ -2,11 +2,11 @@
 
 ## Status
 
-State: test
+State: done
 
 Primary feature: `workspace-toolkit`
 
-Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02. Live `main` points to the same revision. Push CI runs `46915527068` and `46916734202` passed. Final exact-candidate review and acceptance reconciliation remain open. The shared 0.10.0 reservation is applied. Production publication is tracked separately.
+Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02, and `main` contains the same revision. Push CI runs `46915527068` (development) and `46916734202` (main) passed. Final review on 2026-12-27 found supporting evidence at `3a2e359` for all 12 criteria; acceptance, documentation, versions and memory are reconciled. Production 0.10.0 was published on 2026-12-15 by run `46916733394` after four-platform qualification `46917422101`.
 
 ## Problem and Evidence
 
@@ -224,7 +224,7 @@ the selected release's resolved members.
 
 | Component | Impact | Release | Rationale |
 | --- | --- | --- | --- |
-| skm | minor | skm-global-user-installation | Adds `kind: bundle` to the public skills.yaml contract; backward-compatible minor addition at 0.y.z, sharing the open 0.10.0 reservation. |
+| skm | minor | skm-global-user-installation | Adds `kind: bundle` to the public skills.yaml contract; backward-compatible minor addition at 0.y.z, sharing the 0.10.0 release. |
 
 ## Memory Impact
 
@@ -235,7 +235,7 @@ workspace/agents/memory/changelog.md on 2026-11-10: registry bundles are
 first-class `kind: bundle` entries in skills.yaml, resolved at install time,
 with the lockfile tracking both bundle and members.
 
-The exact published-version decision is recorded in decisions.md and changelog.md on 2026-11-26; combined acceptance remains open.
+The exact published-version decision is recorded in decisions.md and changelog.md on 2026-11-26. Final acceptance added no further durable decision for this spec.
 
 ## Local final-review evidence
 
@@ -250,8 +250,61 @@ covers cancellation and successful synchronization. Reviewed
 project bundle removal manifest, lock, link snapshots and target parents after
 confirmation; `tests/bundle_maintenance.rs` exercises concurrent changes and
 path substitutions. The respective focused bundle and aggregate gates passed;
-local peer integration runs native gates. Final combined-candidate review and
-verification remain required.
+local peer integration runs native gates. The final combined review
+is recorded below.
+
+## Final acceptance record (2026-12-27)
+
+Reviewed revision: `3a2e359e71e83f342e21cdcded73fecfb22eda5d`, the PR #93 merge
+commit. Its tree is identical to PR head `60a113d`. The review was done by an AI
+agent working on this closure that did not author the 0.10.0 implementation. It
+read the cited tests and source, ran the gates and ran separate CLI smokes.
+PR #93 has no GitHub review. The approval on the
+local peer board does not cover this spec: its contract revision matches only the
+global installation spec at `60a113d`. The whole-spec review is this one.
+
+Results at `3a2e359`:
+
+- Fresh detached checkout: `task check` passed; `task test` passed with 262 Rust
+  tests, 0 failures, plus the workspace, version and coordination validator tests.
+- CI runs `46915527068` and `46916734202` each passed `task check`, `task test`
+  (262 tests) and `task build`.
+- CLI smoke with the 0.10.0 binary, an isolated home and a local Git registry:
+  62 checks, 0 failures. The rows below call this the smoke. One assertion of an
+  earlier run was corrected first: it had expected a normalized path string.
+- `prod-latest` points at this revision. All nine assets are present; the four
+  archives match both their `.sha256` files and the hashes and sizes in
+  `skm-release.json`, which declares version 0.10.0 and this commit.
+
+| Criterion | Evidence at `3a2e359` | Verdict |
+| --- | --- | --- |
+| 1 | `skill_kind_defaults_to_none_and_validates`, `bundle_entry_round_trips_through_yaml` and `load_rejects_invalid_bundle_entries` (unknown kind, missing source, bad name, `path`). | met |
+| 2 | `resolve_entries_expands_bundle_entries_to_members` includes the transitive member. `versioned_bundles_resolve_history_and_preserve_exact_pins` and `clean_preserves_bundle_members_and_removal_preserves_other_owners` read the installed links and lock. Smoke: install links the member and writes both `bundles:` and `skills:`. | met |
+| 3 | `refreshed_bundle_drift_is_reported_and_upgrade_reconciles_lock_and_links` passes check after install and fails after a combined change. Smoke separates the causes: check fails for a new member alone and for a new member version alone. | met |
+| 4 | `add_routes_skills_and_bundles_from_one_registry` and smoke: one `kind: bundle` entry, no links, no lock; a repeat leaves the manifest bytes unchanged. `add_rejects_skill_bundle_id_collision_before_writes` exercises explicit `--kind bundle`. | met |
+| 5 | `clean_preserves_bundle_members_and_removal_preserves_other_owners` and `removal_uses_installed_members_even_after_registry_drift`; smoke removes both members and keeps a standalone skill. | met |
+| 6 | `refreshed_bundle_drift_is_reported_and_upgrade_reconciles_lock_and_links` asserts `added acme/beta@1.0.0` after `cache refresh`; smoke repeats it. | met |
+| 7 | `bundle_upgrades_validate_the_parsed_manifest_before_writes` runs `--all` and compares manifest bytes and the changed lock. `versioned_bundles_resolve_history_and_preserve_exact_pins` keeps an exact pin through `--all`, and `outdated_compares_selected_pin_to_latest_even_if_lock_is_latest` asserts the `skill use` guidance. Smoke: `upgrade --all` keeps the alias manifest byte-identical, and pinned upgrade output also names `skill use`. | met |
+| 8 | `ordinary_install_previews_links_and_lock_then_repeats_without_changes`, `bulk_upgrade_previews_and_updates_all_exact_pins` and `skills_only_outdated_ignores_invalid_bundle_lock`; omitted `kind` parses as a skill in `skill_kind_defaults_to_none_and_validates`; the full 262-test suite passes. | met |
+| 9 | Fresh `task check` and `task test` at `3a2e359` and both push CI runs, listed above. | met |
+| 10 | `versioned_bundles_resolve_history_and_preserve_exact_pins` (1.10.0 selected over 1.9.0, exact switch updates manifest, links and lock, outdated shows release and members); `pinned_switch_preserves_shared_links_and_rolls_back_on_collision`; `release_drift_and_bad_history_fail_safely`; `legacy_bundle_exact_selection_requires_published_history`; `versioned_bundle_history_rejects_invalid_releases_and_projections` and `versioned_bundle_history_rejects_duplicate_keys_at_every_depth`. | met |
+| 11 | The exact 1.9.0 switch links a member absent from current `packages` together with its dependency. `rejects_registry_version_symlinks_that_escape_or_replace_exact_versions` covers source paths; `bundle_member_replacement_rolls_back_removed_links_and_lock_on_failure` and the pinned-switch collision cover rollback and shared links; `retained_cache_symlink_escape_is_not_accepted_as_owned_bundle_link` covers ownership; the versioned test asserts an unchanged dry-run. | met |
+| 12 | The bundle fixtures without `bundle_versions` install, check, upgrade and remove. `release_drift_and_bad_history_fail_safely` fails check when only the release changes from 1.0.0 to 1.1.0 with the same member. Smoke: a lock without the release field for a history-bearing bundle is reported stale with `run skm install`, and reinstalling repairs it. | met |
+
+No runtime defect was found.
+
+Later development is separate evidence. `development` at `bd91194` is 0.11.0 and
+differs from `3a2e359` in 33 files under `src/` and `tests/`. The gates run on the
+commit that carries this record validate that 0.11.0 tree and these documents;
+they are not used as proof for any row above.
+
+Residual limits: The global-home, bundle and command-contract integration suites are
+Unix-only (`cfg(unix)`), so those scenarios were not run natively on Windows. Qualification
+`46917422101` ran on Windows but covers release self-update. No criterion requires
+native Windows execution, so this is a stated limit, not an acceptance gap.
+
+Observation, not a defect: `skill upgrade --all` counts only skills, so it can print
+`Upgraded 0 skill(s).` when it changed only a bundle.
 
 ## Validation Gates
 
