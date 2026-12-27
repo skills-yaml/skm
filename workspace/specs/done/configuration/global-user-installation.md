@@ -2,11 +2,11 @@
 
 ## Status
 
-State: test
+State: done
 
 Primary feature: `configuration`
 
-Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02. Live `main` points to the same revision. Push CI runs `46915527068` and `46916734202` passed. Final exact-candidate review and acceptance reconciliation remain open. The shared 0.10.0 reservation is applied. Production publication is tracked separately.
+Status rationale: PR #93 integrated SKM 0.10.0 into remote `development` at `3a2e359` on 2026-12-02, and `main` contains the same revision. Push CI runs `46915527068` (development) and `46916734202` (main) passed. Final review on 2026-12-27 found supporting evidence at `3a2e359` for AC1-AC7; acceptance, documentation, versions and memory are reconciled. Production 0.10.0 was published on 2026-12-15 by run `46916733394` after four-platform qualification `46917422101`.
 
 ## Problem and Evidence
 
@@ -322,18 +322,18 @@ of this S5 documentation or acceptance of the final combined revision.
 
 ### Combined acceptance evidence through local revision `ec7f2b8`
 
-The following maps criteria to existing fixtures on the combined source. It is
-candidate evidence, not a claim that the final acceptance or all platforms have
-been approved. Final review and gates must be renewed after this record changes.
+The following maps criteria to existing fixtures on the combined source as it
+stood before PR #93 merged. It is historical candidate evidence; the
+[final acceptance record](#final-acceptance-record-2026-12-27) supersedes it.
 
 | Criterion | Supporting evidence and remaining limit |
 | --- | --- |
-| AC1 | `src/config_manager.rs` and `tests/global_home.rs` cover valid empty state, byte preservation, concurrent creators, invalid YAML, unsafe types and symlinks. The reviewed repair `b0f6f432bb6b96e090349048fe7a18047cdd04d2`, integrated locally at `d58ebd790520af95dfc246ca8ff5115fe4143076`, creates `.skm/cache/registries` and guards unsafe paths. Independent Linux CLI smoke confirmed the complete silent layout, byte-preserving rerun and partial-state repair, rejection of file, directory-symlink and dangling registry paths before YAML writes, actionable chmod-0500 home failure, 16 concurrent starts, and project/global dry-run and JSON previews with no writes, parseable JSON and zero Git-shim calls. Focused `task test:global-home`, `task test:cache`, and `task test:updater` and native combined `task check` and `task test` passed. Reset recovery fixtures cover fresh and malformed settings, repeat runs, confirmed and declined prompts, unsafe paths, and permission failure before settings/project mutation. Windows execution and final combined acceptance remain open. |
+| AC1 | `src/config_manager.rs` and `tests/global_home.rs` cover valid empty state, byte preservation, concurrent creators, invalid YAML, unsafe types and symlinks. The reviewed repair `b0f6f432bb6b96e090349048fe7a18047cdd04d2`, integrated locally at `d58ebd790520af95dfc246ca8ff5115fe4143076`, creates `.skm/cache/registries` and guards unsafe paths. Independent Linux CLI smoke confirmed the complete silent layout, byte-preserving rerun and partial-state repair, rejection of file, directory-symlink and dangling registry paths before YAML writes, actionable chmod-0500 home failure, 16 concurrent starts, and project/global dry-run and JSON previews with no writes, parseable JSON and zero Git-shim calls. Focused `task test:global-home`, `task test:cache`, and `task test:updater` and native combined `task check` and `task test` passed. Reset recovery fixtures cover fresh and malformed settings, repeat runs, confirmed and declined prompts, unsafe paths, and permission failure before settings/project mutation. Native Windows execution was not part of this evidence. |
 | AC2 | `global_manifest_is_shared_across_projects_and_previews_do_not_write`, `global_add_uses_user_registry_override_and_inherited_base_from_either_directory`, and version/inspection fixtures exercise separate projects and effective registries. `cache_transition_retains_legacy_sources_and_rejects_conflicts` and `tests/command_layout.rs` cover origin conflicts and Git rewrites. `cleanup_uses_physical_global_manifest_root_through_symlinked_home_ancestor` covers equivalent logical/physical home spellings and continued rejection of a different origin. |
 | AC3 | `src/wizard/prompt.rs::global_prompt_saves_agents_and_cancel_preserves_metadata` covers selected agents and cancellation; global manifest command fixtures cover stable local paths and cross-directory mutation; `global_removal_rolls_back_a_partial_failure` and installer failure fixtures cover rollback. `global_remove_uninstalled_registry_declaration_without_cache`, `global_remove_unlinks_orphan_dependencies_but_retains_shared_ones`, and `global_remove_rejects_manifest_symlink_swap_during_confirmation` cover the reviewed removal repair. |
-| AC4 | `global_install_targets_every_selected_agent_and_checks_exact_sources`, `global_install_rejects_bad_targets_and_preflights_all_destinations`, `global_install_applies_registry_dependencies_to_every_selected_target`, and linker target/deduplication tests cover target selection, invalid/no targets and dependencies. Installer collision, stale-plan and injected-failure tests cover preflight and rollback. Native Windows remains unexecuted. |
+| AC4 | `global_install_targets_every_selected_agent_and_checks_exact_sources`, `global_install_rejects_bad_targets_and_preflights_all_destinations`, `global_install_applies_registry_dependencies_to_every_selected_target`, and linker target/deduplication tests cover target selection, invalid/no targets and dependencies. Installer collision, stale-plan and injected-failure tests cover preflight and rollback. Native Windows was not executed. |
 | AC5 | Global inspection, exact-source check and cross-directory removal/cleanup fixtures in `tests/global_home.rs`, plus cleaner ownership and unsafe-root fixtures, cover declarations, development links, dependency ownership and protected real targets. The symlinked-home cleanup fixture covers orphan and cache-prune previews, dependency pins and conflict rejection. |
-| AC6 | Bootstrap import/new-settings/invalid-state fixtures and `cache_transition_retains_legacy_sources_and_rejects_conflicts` cover retained settings and distinct cache roots, conflicting origins, refresh and reinstall. `bootstrap_new_settings_win_over_invalid_legacy` covers existing canonical settings alongside legacy state. An independent reviewer simulated two partial states on runtime source `6e76f98`: one with only custom canonical settings and another with only custom canonical skills plus the cache directory, each with legacy settings. Both regenerated the missing document and preserved existing canonical and legacy bytes. No process was interrupted; the demonstration does not establish recovery for every interruption point. Rollback guards fail closed if paths change; no destructive legacy-cache migration is promised. |
+| AC6 | Bootstrap import/new-settings/invalid-state fixtures and `cache_transition_retains_legacy_sources_and_rejects_conflicts` cover retained settings and distinct cache roots, conflicting origins, refresh and reinstall. `bootstrap_new_settings_win_over_invalid_legacy` covers existing canonical settings alongside legacy state. An independent reviewer simulated two partial states on runtime source `6e76f98`: one with only custom canonical settings and another with only custom canonical skills plus the cache directory, each with legacy settings. Both regenerated the missing document and preserved existing canonical and legacy bytes. No process was interrupted in that demonstration; the final acceptance record adds an interrupted-process run. Rollback guards fail closed if paths change; no destructive legacy-cache migration is promised. |
 | AC7 | `preview_help_identity_and_invalid_arguments_do_not_bootstrap`, global preview snapshots and unsafe ancestor fixtures cover non-writing previews and identity/help behavior; JSON preview coverage is in the command fixtures. `global_add_uses_user_registry_override_and_inherited_base_from_either_directory` checks failure and unchanged state for an `.invalid` registry preview, but does not prove whether transport was attempted. Separately, an independent isolated Git-shim demonstration on runtime source `6e76f98` found that global add/install dry-run and plan JSON against uncached `.invalid` HTTPS failed without invoking Git and left complete home/project snapshots unchanged; these were failed previews, not successful ones. Reset fixtures also verify declined and dry-run operations do not bootstrap or write. README and `workspace/docs/installation-scopes.md` describe separate settings and selected-agent skills, migration, and downgrade/export. |
 
 Final review found that global removal could fail for an uninstalled declaration
@@ -371,10 +371,60 @@ backup created before a later unsafe-global-state preflight failure; the
 settings and project bytes remain unchanged in that case.
 
 Native Windows execution for platform-specific symlink and home behavior has not
-been performed. The peer integration gates exercised the local environment;
-`development` push CI subsequently passed at `3a2e359`. Production release qualification remains separate. Published
+been performed; the final acceptance record states this limit. The peer
+integration gates exercised the local environment; `development` push CI
+subsequently passed at `3a2e359`. Published
 bundle release history in a separate default registry is not updated by this
 repository; exact bundle pins require publisher-provided history.
+
+## Final acceptance record (2026-12-27)
+
+Reviewed revision: `3a2e359e71e83f342e21cdcded73fecfb22eda5d`, the PR #93 merge
+commit. Its tree is identical to PR head `60a113d`. The review was done by an AI
+agent working on this closure that did not author the 0.10.0 implementation. It
+read the cited tests and source, ran the gates and ran separate CLI smokes.
+PR #93 has no GitHub review. The local, untracked
+peer board separately holds an `approve` decision for AC-1 to AC-7 at `60a113d`
+(reviewer `global-acceptance-review`, reporter `final-pr-evidence-dev`). It covers
+this spec: the board's spec path names this file, and its contract revision
+`4415baba2c3414c85a392baff7a6267f92fa14228f3b10e2ec353613f3a1b258` is the SHA-256
+of this file at `60a113d`. It is corroboration that other clones cannot inspect.
+
+Results at `3a2e359`:
+
+- Fresh detached checkout: `task check` passed; `task test` passed with 262 Rust
+  tests, 0 failures, plus the workspace, version and coordination validator tests.
+- CI runs `46915527068` and `46916734202` each passed `task check`, `task test`
+  (262 tests) and `task build`.
+- CLI smoke with the 0.10.0 binary, an isolated home and a local Git registry:
+  62 checks, 0 failures. The rows below call this the smoke. One assertion of an
+  earlier run was corrected first: it had expected a normalized path string.
+- `prod-latest` points at this revision. All nine assets are present; the four
+  archives match both their `.sha256` files and the hashes and sizes in
+  `skm-release.json`, which declares version 0.10.0 and this commit.
+
+| Criterion | Evidence at `3a2e359` | Verdict |
+| --- | --- | --- |
+| AC1 | `config_manager` unit tests `bootstrap_creates_empty_manifest_and_cache_and_preserves_bytes`, `bootstrap_concurrent_creators_publish_complete_documents`, `bootstrap_rejects_invalid_yaml_and_unexpected_types_without_overwrite` and `bootstrap_rejects_symlink_paths`; `tests/global_home.rs` `simultaneous_startup_preserves_complete_files`, `invalid_and_unsafe_state_fails_before_command`, `bootstrap_repairs_missing_registry_directory_without_replacing_files`, `bootstrap_rejects_unsafe_registry_directory_before_writing_files` and `unwritable_cache_blocks_reset_before_settings_and_project_changes`. Smoke: first start creates the exact layout with no initialization message and no registry clone, a repeat leaves the home unchanged, and a mode-0500 home fails with a permission error on stderr and writes nothing. | met |
+| AC2 | `global_manifest_is_shared_across_projects_and_previews_do_not_write`, `global_add_uses_user_registry_override_and_inherited_base_from_either_directory` and `global_versions_and_inspection_use_user_registry_not_project_registry` use conflicting project manifests. `ordinary_install_previews_links_and_lock_then_repeats_without_changes` keeps the project lock unchanged by a global install. `cache_transition_retains_legacy_sources_and_rejects_conflicts` and `cleanup_uses_physical_global_manifest_root_through_symlinked_home_ancestor` reject other origins. `cache_refresh_honors_git_url_rewrites` and the neighboring rewrite and invalid-origin tests in `tests/command_layout.rs` cover rewrites. Smoke: global install and outdated reject a same-alias cache of another origin with manifest and links unchanged; project files stay unchanged through global add, install, use and remove. | met |
+| AC3 | `global_prompt_saves_agents_and_cancel_preserves_metadata`; `global_versions_and_inspection_use_user_registry_not_project_registry` (applied `skill use`, metadata kept); `global_removal_rolls_back_a_partial_failure`; `global_remove_and_orphan_cleanup_follow_user_manifest_across_directories`; `global_remove_rejects_manifest_symlink_swap_during_confirmation`. Smoke: add, remove and `skill use` declined at a real terminal prompt, and a `skill use` blocked by a real directory, leave manifest and links unchanged; `--path ./ls` is stored as an absolute path and installs and checks from another directory; an unknown key survives add, use and remove. | met |
+| AC4 | `global_install_targets_every_selected_agent_and_checks_exact_sources` installs all 16 supported agents into 15 deduplicated destinations with missing directories and confirms an empty repeat plan. `global_install_rejects_bad_targets_and_preflights_all_destinations` covers no agents, an unknown agent, real files, a symlinked parent and a name collision. `global_install_applies_registry_dependencies_to_every_selected_target` covers closure and `global_install_rolls_back_and_rejects_stale_noop_plans` injected failure. `resolves_every_supported_agent_to_the_documented_paths` and `deduplicates_shared_agent_targets_and_records_claimants` cover target resolution. | met |
+| AC5 | The 16-agent test rejects a link to a wrong existing source, and the bad-target test preserves a real file. `global_remove_and_orphan_cleanup_follow_user_manifest_across_directories` keeps declared and development links while another project is open. `global_orphan_cleanup_preserves_configured_skill_links`, `global_orphan_cleanup_removes_unconfigured_cached_skill_links`, `global_cleanup_refuses_symlinked_agent_root_and_preserves_project_links`, `global_cleanup_preview_rejects_unsafe_manifest_without_changes` and `cache_prune_preserves_global_dependency_versions_from_git_cache` cover cleanup. Smoke: list and check run outside any project. | met |
+| AC6 | `imports_settings_and_preserves_opaque_fields_after_registry_edits`, `bootstrap_imports_legacy_bytes_and_preserves_unknown_fields`, `bootstrap_new_settings_win_over_invalid_legacy` and `bootstrap_rejects_invalid_yaml_and_unexpected_types_without_overwrite` cover settings. `cache_transition_retains_legacy_sources_and_rejects_conflicts` covers both legacy roots, refresh, stale-link reporting, reinstall and conflicts. Fresh demonstrations: homes holding only new settings or only a new manifest beside legacy settings were completed with existing bytes preserved; 300 startups were sent SIGKILL at random points (179 stopped before publishing a document, 17 between the two documents, 104 after both), every published document was complete, and every rerun succeeded without changing it. Downgrade limits are documented in `workspace/docs/installation-scopes.md`. | met |
+| AC7 | `preview_help_identity_and_invalid_arguments_do_not_bootstrap` and the snapshot assertions in the global preview tests. Smoke with a recording Git shim: 11 successful dry-run or JSON previews (global and project install, add, use, upgrade, remove) left home and project unchanged, every JSON plan parsed, and Git ran only `remote`, `remote get-url` and `ls-remote --get-url`; no fetch, clone or pull. `README.md` and `workspace/docs/installation-scopes.md` at this revision separate base settings from global skills, explain selected agents and show the migration. | met |
+
+No runtime defect was found.
+
+Later development is separate evidence. `development` at `bd91194` is 0.11.0 and
+differs from `3a2e359` in 33 files under `src/` and `tests/`. The gates run on the
+commit that carries this record validate that 0.11.0 tree and these documents;
+they are not used as proof for any row above.
+
+Residual limits: The global-home, bundle and command-contract integration suites are
+Unix-only (`cfg(unix)`), so those scenarios were not run natively on Windows. Qualification
+`46917422101` ran on Windows but covers release self-update. No criterion requires
+native Windows execution, so this is a stated limit, not an acceptance gap. A killed
+first start can leave an unused `.tmp*` file in `~/.skm` (56 of the 300 runs).
 
 ## Validation Gates and Review
 
@@ -388,8 +438,8 @@ and transitive consumer modules identified per step in dependency order.
 Deduplicate overlapping selectors; serialize Cargo tasks sharing target storage.
 If a needed focused selector is absent, add a minimal Taskfile entrypoint or
 document aggregate fallback. Native command integration, migration, concurrency,
-and rollback tests are required even when schema parsing passes. The mapped fixtures provide candidate evidence; unresolved platform and final
-combined-revision verification gaps remain open.
+and rollback tests are required even when schema parsing passes. The final acceptance record gives the combined-revision evidence and the
+remaining platform limit.
 
 Independent exact-candidate review is required for CLI interfaces and filesystem
 data integrity. Resolve every finding, freeze source/docs/records, then run full
@@ -420,19 +470,18 @@ the new layout appear complete.
 
 ## Release Reservation
 
-Reservation status is `applied`, owner `global-user-installation`, timing
+Reservation status is `released`, owner `global-user-installation`, timing
 `development-start`. The seed already contains the 0.10.0 Cargo source and lockfile.
 On 2026-11-26 the shared peer board confirmed baseline 0.9.1 and target 0.10.0;
 remote tag lookup found no 0.10.0 tag. Reuse this release without another bump.
-The final merge and passing push CI are recorded in Status. Final combined acceptance and production publication remain open.
+The final merge and passing push CI are recorded in Status. Production
+0.10.0 was published on 2026-12-15 by run `46916733394`.
 
 ## Memory Impact
 
-Status: pending
+Status: updated
 
-Rationale: Local implementation and migration evidence exist, but final combined
-review and delivery remain unresolved. Before done, record stable resulting
-behavior in memory and resolve this section to updated or none with evidence. The separate
-specification-writing task records the user's requested global-home design and
-confirmed project-local default in decisions and changelog, explicitly as
-planned behavior rather than shipped functionality.
+Rationale: The shipped global-home behavior is recorded in
+`workspace/agents/memory/decisions.md` and `workspace/agents/memory/changelog.md`
+on 2026-12-27. That entry supersedes the planned, not-implemented status of the
+2026-11-06 decision, which is preserved unchanged.

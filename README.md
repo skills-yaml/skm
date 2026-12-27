@@ -283,9 +283,9 @@ skm install --yes
 `--json` emits the same read-only plan as structured data. Project installs
 write `skills.lock.yaml` last and restore prior links if an operation fails.
 Global installs link into user-level agent directories and do not write a
-project lockfile. When a project already has a skills-only lockfile, `add`,
-`remove`, and named version changes refresh it after a successful manifest
-change. Run `skm install` after direct edits to `skills.yaml`.
+project lockfile. When a project already has a skills-only lockfile, `remove`
+and named version changes refresh it after a successful manifest change. Run
+`skm install` after `skm add` or direct edits to `skills.yaml`.
 
 List link status:
 

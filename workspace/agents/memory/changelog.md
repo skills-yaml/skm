@@ -1124,3 +1124,17 @@ lockfile release tracking in decisions.md.
 Content:
 
 Recorded registry compatibility and install preview behavior in decisions.md.
+
+## 2026-12-27 - Record shipped SKM 0.10.0 global and bundle behavior
+
+- Type: decision
+- Source: spec and review
+- Confidence: high
+- Review: none
+- Supersedes: none
+
+Content:
+
+Appended two entries to decisions.md: the shipped `~/.skm` global skill home and
+the unified skill and bundle add/install path. The three 0.10.0 specs moved to
+done after final review at `3a2e359`. Earlier bundle decisions remain valid.

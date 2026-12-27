@@ -6,7 +6,7 @@ State: development
 
 Primary feature: `agents`
 
-Status rationale: Development started with the fail-closed native capability decisions and the applied SKM 0.11.0 reservation. The companion publisher spec merged in Workspace PR #157. Registry publication and native adapter qualification remain pending.
+Status rationale: PR #96 merged the fail-closed SKM 0.11.0 plugin implementation into `development` at `bd91194` on 2026-12-20; push CI run `50653448856` and Release Artifacts run `50653448947` passed. The spec stays in development because native delivery is unfinished: `QUALIFIED` is empty, no trusted-executable approval route is wired, and A3 and A6 native qualification is open and must close before done or promotion to `main`. The companion publisher spec merged in Workspace PR #157. Registry plugin publication remains pending. See the [integration record](#integration-record-2026-12-20).
 
 ## Problem and Evidence
 
@@ -103,7 +103,7 @@ plugins:
 
 Project commands use the project manifest and lock. Global commands use
 `~/.skm/skills.yaml` and, for plugin state only, `~/.skm/skills.lock.yaml`.
-This extends the [global installation contract](../../test/configuration/global-user-installation.md).
+This extends the [global installation contract](../../done/configuration/global-user-installation.md).
 A project command must keep all native changes, including marketplace
 registration, project-local. Global commands ignore the current project.
 `requires-global` directs the user to declare the plugin in the user manifest
@@ -314,13 +314,79 @@ execution and no automatic route qualified under Development Decisions 1–2.
   detection, consent handling and rollback remain unverified for all
   candidate automatic routes.
 - `QUALIFIED` remains empty. A3 and A6 still require isolated native evidence
-  beyond fake-runner coverage.
+  beyond fake-runner coverage. It was still empty at `bd91194` on 2026-12-20.
 
 Repeat qualification when trusted executables and a permitted Registry
 release are available. Record the exact CLI version, platform trust
 source, scope, invocation arguments, release tag/SHA and directory,
 readback evidence, isolation results and verified rollback operations
 before enabling any route.
+
+## Integration Record (2026-12-20)
+
+### Integration evidence
+
+- PR #96 (head `462f9a3`) merged into `development` on 2026-12-20 at
+  `bd91194bed62133321c043c2179931b9b16658e7`.
+- Push CI run `50653448856` passed at that revision: `task check`, `task test`
+  and `task build`.
+- Release Artifacts run `50653448947` passed at that revision: four platform
+  builds and the `development-latest` prerelease. Its Registry documentation
+  notification job was skipped.
+- As of 2026-12-27 `main` remains at `3a2e359` (SKM 0.10.0). SKM 0.11.0 has no
+  main merge and no production publication.
+
+These runs cover `bd91194` only, not later `development` revisions.
+
+### State decision: remain in development
+
+The [pinned SDLC](../../../instructions/standards/workspace-docs/v7.0.0/sdlc.md)
+keeps a spec in `development` while implementation, review and final-candidate
+verification are active. `AGENTS.md` permits `test` only after the
+implementation is integrated. The merge meets the integration condition, but
+the implementation is incomplete at `bd91194`:
+
+- `QUALIFIED` in `src/plugin/adapters.rs` is empty, so every automatic route
+  reports that it is awaiting qualification. Goal 1, native installation, is
+  not delivered.
+- The runner refuses an executable without an approved SHA-256 digest, and the
+  engine always resolves executables with no approved path or digest. The
+  user-approved executable route required under Security is unreachable.
+- The adapters describe their product and version formats as fixture contracts
+  and their list parsers as synthetic schemas that need verified replacements.
+- Delivery Steps 3, 4 and 6 depend on native evidence per route, and
+  Development Decisions 1 and 2 keep routes disabled until it exists.
+
+Moving to `test` was rejected because it would present this unfinished source
+work as a complete implementation awaiting only verification. The decision
+rests on the merged source and this contract, not on a branch name.
+
+### Open review and acceptance
+
+- A3 and A6 are unmet and open. Fake-runner coverage does not satisfy their
+  native evidence requirements.
+- The other criteria have automated coverage in the CI run above, but no
+  per-criterion acceptance result has been recorded.
+- The PR #96 description reports independent approval of candidate `5497b3b`.
+  The merged head adds `462f9a3`, a security-relevant change to the native
+  child `PATH`. No recorded independent review of `462f9a3` was found in the
+  GitHub PR reviews or on the local peer board. Obtain one before the spec
+  advances.
+
+### Conditions to advance
+
+Move to `test` when both conditions hold:
+
+1. The executable approval route (path and digest from outside the manifest),
+   verified product and version probes, verified list parsers, and `QUALIFIED`
+   rows per CLI version and scope are implemented, independently reviewed and
+   integrated into `development`. Alternatively, a user-approved scope change
+   records fail-closed delivery as the final 0.11.0 contract.
+2. The review gap for `462f9a3` is closed.
+
+Before `done` or promotion to `main`, A3 and A6 must close with isolated native
+evidence, and every other criterion needs a recorded result at the combined
+revision.
 
 ## Version Impact
 
@@ -332,11 +398,13 @@ before enabling any route.
 
 Status: pending
 
-Rationale: Isolated native qualification remains unresolved. The inspected
-host provided no trusted executable route, and release-bound native
-readback and rollback remain unverified. Development Decisions 1–2 retain
-the fail-closed policy. Reconcile durable project memory when the final
-delivery contract and qualification evidence are available.
+Rationale: Integration at `bd91194` does not settle the durable result. The
+native delivery contract, the executable approval route and the A3 and A6
+evidence remain unresolved. The inspected host provided no trusted executable
+route, and release-bound native readback and rollback remain unverified.
+Development Decisions 1–2 retain the fail-closed policy. Reconcile durable
+project memory when the final delivery contract and qualification evidence
+are available.
 
 ## Development Decisions
 
