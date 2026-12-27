@@ -1,6 +1,6 @@
 # Consistent CLI parameters
 
-State: development
+State: test
 
 ## Scope and affected areas
 
@@ -44,4 +44,7 @@ Rationale: Recorded registry spelling and preview guarantees in `workspace/agent
 - The toolkit fixture checks JSON with and without confirmation and observes
   no lockfile or agent directories.
 - Compared visible options across all 36 command paths with the README.
-  Integration and publication remain pending.
+  PR #98 merged the independently reviewed f82c3ac into development at
+  040cb66 after CI 52175954636 passed. The merged tree matched the reviewed
+  files and passed fresh task check and task test. Main promotion and
+  publication remain pending.
