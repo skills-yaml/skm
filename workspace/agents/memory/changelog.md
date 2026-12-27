@@ -1113,6 +1113,18 @@ Content:
 Recorded additive schema-2 bundle release history, stable exact selectors and
 lockfile release tracking in decisions.md.
 
+## 2026-12-27 - CLI registry options and install previews
+
+- Type: decision
+- Source: spec
+- Confidence: high
+- Review: none
+- Supersedes: none
+
+Content:
+
+Recorded registry compatibility and install preview behavior in decisions.md.
+
 ## 2026-12-27 - Record shipped SKM 0.10.0 global and bundle behavior
 
 - Type: decision
