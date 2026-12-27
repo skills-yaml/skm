@@ -103,7 +103,7 @@ plugins:
 
 Project commands use the project manifest and lock. Global commands use
 `~/.skm/skills.yaml` and, for plugin state only, `~/.skm/skills.lock.yaml`.
-This extends the [global installation contract](../../test/configuration/global-user-installation.md).
+This extends the [global installation contract](../../done/configuration/global-user-installation.md).
 A project command must keep all native changes, including marketplace
 registration, project-local. Global commands ignore the current project.
 `requires-global` directs the user to declare the plugin in the user manifest
