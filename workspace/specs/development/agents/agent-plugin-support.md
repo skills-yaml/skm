@@ -341,7 +341,7 @@ These runs cover `bd91194` only, not later `development` revisions.
 ### Companion status (2026-12-28)
 
 - The Registry validator, marketplace generator and tag workflow are released
-  through Registry `main` (#99 and #106). Tag ruleset 30702315 refuses updates
+  through Registry `main` (#99, #106 and #109). Tag ruleset 30702315 refuses updates
   and deletions of `plugin/` tags.
 - No plugin package is published, so A3 and A6 still have no Registry release to
   qualify against.
