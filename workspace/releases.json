@@ -62,9 +62,10 @@
       "version_source": "Cargo.toml",
       "specs": [
         "workspace/specs/test/skill-lifecycle/cli-consistency.md",
-        "workspace/specs/development/agents/agent-plugin-support.md"
+        "workspace/specs/development/agents/agent-plugin-support.md",
+        "workspace/specs/backlog/workspace-toolkit/bundle-plugin-delivery.md"
       ],
-      "evidence": "Reserved after verified 0.10.0 production publication. The companion publisher spec merged in skills-yaml/workspace PR #157. The peer board confirmed the 0.11.0 minor reservation against 82e18beb1170e92f8f5e39e6bbdfa73e4620633f. Cargo.toml and Cargo.lock were bumped to 0.11.0 at development start on 2026-12-17. PR #96 merged into development at bd91194 on 2026-12-20, where CI run 50653448856 and Release Artifacts run 50653448947 passed. Native qualification is open, and no main merge or production publication is claimed."
+      "evidence": "Reserved after verified 0.10.0 production publication. The companion publisher spec merged in skills-yaml/workspace PR #157. The peer board confirmed the 0.11.0 minor reservation against 82e18beb1170e92f8f5e39e6bbdfa73e4620633f. Cargo.toml and Cargo.lock were bumped to 0.11.0 at development start on 2026-12-17. PR #96 merged into development at bd91194 on 2026-12-20, where CI run 50653448856 and Release Artifacts run 50653448947 passed. Native qualification is open, and no main merge or production publication is claimed. On 2026-12-22 backlog spec bundle-plugin-delivery.md joined the open 0.11.0 reservation without a second bump (if 0.11.0 publishes before bundle-plugin-delivery enters development, it will open a fresh 0.12.0 reservation)."
     },
     {
       "id": "skm-next",
