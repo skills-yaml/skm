@@ -30,13 +30,13 @@ On the researched machine, `agent` on PATH is a different product (Grok),
 so binary identity must be verified before execution.
 
 The companion workspace spec, "Multi-Agent Plugin Distribution for the
-Workspace Toolkit" (`workspace/specs/backlog/developer-tooling/agent_plugin_distribution.md`
+Workspace Toolkit" (`workspace/specs/development/developer-tooling/agent_plugin_distribution.md`
 in `skills-yaml/workspace`, delivered as a separate PR that should merge
 first), defines the publisher side. It ships one toolkit plugin with Agent
 Plugins 1.0, Claude, Codex and Gemini manifests. On 2026-12-15 the user
 decided that the Registry (`skills-yaml/registry`) hosts and manages plugins:
 its companion spec "Manage Agent Plugins In The Registry"
-(`docs/specs/backlog/manage-agent-plugins.md`) stores each release as the
+(`docs/specs/development/manage-agent-plugins.md`) stores each release as the
 immutable directory `plugins/<ns>/<id>/v<version>/`, generates the vendor
 marketplace files, tags each release to `main` as
 `plugin/<ns>/<id>/v<version>`, and defines the plugin content policy. This spec defines the
@@ -337,6 +337,14 @@ before enabling any route.
   main merge and no production publication.
 
 These runs cover `bd91194` only, not later `development` revisions.
+
+### Companion status (2026-12-28)
+
+- The Registry validator, marketplace generator and tag workflow are released
+  through Registry `main` (#99, #106 and #109). Tag ruleset 30702315 refuses updates
+  and deletions of `plugin/` tags.
+- No plugin package is published, so A3 and A6 still have no Registry release to
+  qualify against.
 
 ### State decision: remain in development
 
