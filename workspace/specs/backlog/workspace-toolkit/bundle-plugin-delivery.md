@@ -109,7 +109,7 @@ skills.yaml + operation (install | check | list | remove | use | outdated | upgr
   - ID-only `bundle_plugins` + optional validated `enhancements` list in Registry.
   - Explicit `skm migrate-plugins` command for legacy `plugins:` migration.
 - **Prerequisites:**
-  - Companion `skills-yaml/registry` `bundle_versions`, `bundle_plugins`, `enhancements`, and `com.github.copilot/agents/*.md` allowlist (`docs/specs/backlog/bundle-attached-plugin-releases.md`).
+  - Companion `skills-yaml/registry` `bundle_versions`, `bundle_plugins`, `enhancements`, and `com.github.copilot/agents/*.md` allowlist (`docs/specs/development/bundle-attached-plugin-releases.md`).
   - Confirmation of `development` post-merge CI (`bd91194`) for [agent-plugin-support.md](../../development/agents/agent-plugin-support.md).
 - **Shared release ordering & rollover:** Joins the open `skm-agent-plugins` (`0.11.0`, `status: applied`) reservation because only one open SKM reservation is permitted per component. Recheck `workspace/releases.json` at both **development start and handoff**: if `0.11.0` publishes to production before this work is included (even after implementation has started), reconcile the ledger and open a fresh `0.12.0` (`minor`) reservation before integration.
 
@@ -162,4 +162,8 @@ Rationale: Backlog specification only. When this spec enters `development` and r
 
 - **2026-12-22:** User decided to keep `kind: bundle` metapackages as the single public multi-skill concept with plugin delivery as an optional metapackage feature; Codex (`gpt-6.3-astra`) reviewed initial plan.
 - **2026-12-23:** Updated with `gpt-6.3-astra` cross-repo review fixes (R3, R6, R7, R8, R10) and settled user decisions (`delivery: auto` default, schema 3 upfront, `com.github.copilot/agents/*.md` allowlist, ID-only `bundle_plugins` + `enhancements`, `skm migrate-plugins`).
-- **Pending:** Cross-repo re-review, companion Registry readiness, and transition to `development`.
+- **2026-12-27:** The Registry spec records a cross-repo re-review by Claude Opus 5.6 agents, with five actions for SKM. They are open, except that the overlay allowlist no longer blocks the first package.
+- **2026-12-28:** This spec merged into `development` through PR #97 at `22a1d82`. Registry #108 (`1555b19`) integrated `bundle_versions`, `bundle_plugins`, `enhancements` and the overlay allowlist into Registry `develop`; release through Registry `main` is pending.
+- **2026-12-28:** With the user's approval, Workspace #176 removed the Copilot overlay from the toolkit package. The SKM allowlist in section 2 is therefore not needed for that package. Whether SKM still adds it is open.
+- **2026-12-28:** Toolkit 0.20.0 was published link-only, so the `0.20.0` attachment in section 2 is illustrative only.
+- **Pending:** the open Registry actions for SKM, release of the Registry contract through `main`, and transition to `development`.

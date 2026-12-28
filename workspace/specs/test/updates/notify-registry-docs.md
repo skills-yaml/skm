@@ -4,7 +4,7 @@
 
 State: `test`
 
-Rationale: Production SKM 0.9.0 is published, but notification was skipped because REGISTRY_APP_CLIENT_ID is unset. Development skips correctly; the first authenticated dispatch and Registry receipt/docs-review issue remain unverified.
+Rationale: Production SKM 0.10.0 is published, but notification was skipped because REGISTRY_APP_CLIENT_ID is unset. Development skips correctly; the first authenticated dispatch and Registry receipt remain unverified. The Registry's scheduled check opened the docs-review issue instead.
 
 ## Problem and Users
 
@@ -96,3 +96,8 @@ Release Artifacts run 37454486538 skipped its optional notification job;
 no credential configuration or manual dispatch was performed. Existing
 development integration and implementation remain valid, but receipt acceptance
 stays pending.
+
+Release Artifacts run 46916733394 published SKM 0.10.0 and also skipped the job.
+The Registry's scheduled check opened its docs-review issue (#97) almost 13 hours
+after publication on 2026-12-15. The owner must decide whether to add the App
+credentials or accept the scheduled check and drop the receipt gate.
